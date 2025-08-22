@@ -2,7 +2,7 @@ import "CoreLibs/object"
 import "CoreLibs/sprites"
 import "CoreLibs/graphics"
 
-import 'helper/utils'
+import 'helper/Utils'
 
 local gfx<const> = playdate.graphics
 local DEBUG <const> = false
