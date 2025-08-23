@@ -14,6 +14,7 @@ local DEBUG <const> = false
 class('Piece').extends(gfx.sprite)
 
 function Piece:init(x, y, z, pieceChar)
+    self:setUpdatesEnabled(false)
     Piece.super.init(self)
 
     self.x = x or 0
@@ -21,6 +22,7 @@ function Piece:init(x, y, z, pieceChar)
     self.z = z or 0
     self.pieceChar = pieceChar
     self.imageCache = ImageCache()
+    self.drawCount = 0
     
     local pieceImage = self.imageCache:getPieceImage(self.pieceChar)
     if pieceImage then
@@ -33,19 +35,20 @@ end
 
 function Piece:update()
 
+    printDebug("Piece:update()", DEBUG)
     if self.animator then
         if self.animator:ended() then
-            self.animationDoneCount += 1
+            self.drawCount += 1
         end
+    end
 
-        if self.animationDoneCount > 0 then
-            if self.animationDoneCallback then
-                self.animationDoneCallback()
-                self.animationDoneCallback = nil
-                printDebug("Piece: called animation done callback: ", DEBUG)
-            end
-            self:setUpdatesEnabled(false)
+    if self.drawCount > 0 then
+        if self.animationDoneCallback then
+            self.animationDoneCallback()
+            self.animationDoneCallback = nil
+            printDebug("Piece: called animation done callback: ", DEBUG)
         end
+        self:setUpdatesEnabled(false)
     end
 
 end
@@ -54,13 +57,14 @@ function Piece:animate(fromX, fromY, toX, toY, animationDoneCallback)
     local line = geo.lineSegment.new(fromX, fromY, toX, toY)
     self.animator = Animator.new(200, line, playdate.easingFunctions.linear, 0)
     self.animationDoneCallback = animationDoneCallback
-    self.animationDoneCount = 0
     self:setAnimator(self.animator)
+    self.drawCount = 0
     -- animation ended() is called too early in the
     -- earlier versions (pre 1.12.0) of the SDK - the animation is actually
     -- done 2 frames after SDK says done
     if playdate.systemInfo.pdxversion < 11200 then
-        self.animationDoneCount -= 2
+        self.drawCount -= 2
     end
+    self:setUpdatesEnabled(true)
     printDebug("Piece: animating piece: "..self.pieceChar.." fronX:"..fromX.." fromY:"..fromY.." toX:"..toX.." toY:"..toY, DEBUG)
 end
