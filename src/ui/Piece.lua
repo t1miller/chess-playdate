@@ -34,13 +34,11 @@ end
 function Piece:update()
 
     if self.animator then
-        -- animation ended() is called to early in the 
-        -- SDK, the animation is done 2 frames after SDK says done
         if self.animator:ended() then
             self.animationDoneCount += 1
         end
 
-        if self.animationDoneCount > 2 then
+        if self.animationDoneCount > 0 then
             if self.animationDoneCallback then
                 self.animationDoneCallback()
                 self.animationDoneCallback = nil
@@ -58,5 +56,11 @@ function Piece:animate(fromX, fromY, toX, toY, animationDoneCallback)
     self.animationDoneCallback = animationDoneCallback
     self.animationDoneCount = 0
     self:setAnimator(self.animator)
+    -- animation ended() is called too early in the
+    -- earlier versions (pre 1.12.0) of the SDK - the animation is actually
+    -- done 2 frames after SDK says done
+    if playdate.systemInfo.pdxversion < 11200 then
+        self.animationDoneCount -= 2
+    end
     printDebug("Piece: animating piece: "..self.pieceChar.." fronX:"..fromX.." fromY:"..fromY.." toX:"..toX.." toY:"..toY, DEBUG)
 end
