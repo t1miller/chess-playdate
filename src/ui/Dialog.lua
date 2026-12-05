@@ -148,7 +148,9 @@ function Dialog:show()
     self.state = DIALOG_STATE.SHOWING
     self:add()
 
-    playdate.inputHandlers.push(self.dialogBoxInputHandler)
+    -- mask lower handlers so the d-pad and crank don't drive the board
+    -- underneath the dialog
+    playdate.inputHandlers.push(self.dialogBoxInputHandler, true)
     printDebug("Dialog: show() title="..self.title.." description="..self.description.." buttonText="..self.buttonText, DEBUG)
 end
 

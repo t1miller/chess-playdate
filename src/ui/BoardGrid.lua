@@ -193,12 +193,20 @@ function BoardGrid:clickCell()
 	return self.clicked[1][3], self.clicked[2][3]
 end
 
-function BoardGrid:startButtonTimer(callbackToRepeat)
+function BoardGrid:startButtonTimer(button, callbackToRepeat)
 	if self.buttonTimer then
 		self.buttonTimer:remove()
 		self.buttonTimer = nil
 	end
-	self.buttonTimer = playdate.timer.keyRepeatTimer(callbackToRepeat)
+	self.buttonTimer = playdate.timer.keyRepeatTimer(function ()
+		-- the button-up event can be swallowed (e.g. a dialog opens while
+		-- the button is held), so check the physical button state as well
+		if not playdate.buttonIsPressed(button) then
+			self:stopButtonTimer()
+			return
+		end
+		callbackToRepeat()
+	end)
 end
 
 function BoardGrid:stopButtonTimer()
@@ -212,7 +220,7 @@ function BoardGrid:setupInputHandler()
 	self.boardGridInputHandler = {
 
 		leftButtonDown = function ()
-			self:startButtonTimer(function ()
+			self:startButtonTimer(playdate.kButtonLeft, function ()
 				self.gridview:selectPreviousColumn(true)
 				self:drawBoardGrid()
 			end)
@@ -223,7 +231,7 @@ function BoardGrid:setupInputHandler()
 		end,
 
 		rightButtonDown = function ()
-			self:startButtonTimer(function ()
+			self:startButtonTimer(playdate.kButtonRight, function ()
 				self.gridview:selectNextColumn(true)
 				self:drawBoardGrid()
 			end)
@@ -234,7 +242,7 @@ function BoardGrid:setupInputHandler()
 		end,
 
 		downButtonDown = function ()
-			self:startButtonTimer(function ()
+			self:startButtonTimer(playdate.kButtonDown, function ()
 				self.gridview:selectNextRow(true)
 				self:drawBoardGrid()
 			end)
@@ -245,7 +253,7 @@ function BoardGrid:setupInputHandler()
 		end,
 
 		upButtonDown = function ()
-			self:startButtonTimer(function ()
+			self:startButtonTimer(playdate.kButtonUp, function ()
 				self.gridview:selectPreviousRow(true)
 				self:drawBoardGrid()
 			end)
