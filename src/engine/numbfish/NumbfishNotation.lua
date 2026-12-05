@@ -22,7 +22,7 @@ end
 function NF.parseFEN(fen)
     local boardField, color, castling, enpas = fen:match("^(%S+)%s+(%S+)%s+(%S+)%s+(%S+)")
     assert(boardField, "bad FEN: " .. tostring(fen))
-    boardField = boardField:gsub("%d", function(d) return string.rep(".", tonumber(d)) end)
+    boardField = boardField:gsub("%d", function(d) return string.rep(".", tonumber(d) --[[@as integer]]) end)
     local rows = {}
     for row in boardField:gmatch("[^/]+") do rows[#rows + 1] = row end
     assert(#rows == 8, "bad FEN board: " .. fen)

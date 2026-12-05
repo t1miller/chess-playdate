@@ -61,4 +61,5 @@ local TWO_QUEENS = "....k...\n........\n........\n........\n........\n........\n
 eq(Board.missingPieces(TWO_QUEENS).Q, -1, "promoted second queen counts as -1")
 
 print(("%d checks, %d failures"):format(checks, failures))
+---@diagnostic disable-next-line: undefined-global -- desktop Lua
 os.exit(failures == 0 and 0 or 1)

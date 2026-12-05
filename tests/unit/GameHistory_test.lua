@@ -77,6 +77,7 @@ eq(h:getViewIndex(), 2, "pop resets the view to the latest")
 local saved = h:toSavedTable()
 local loaded = GameHistory.fromSavedTable(saved)
 eq(loaded ~= nil, true, "loads its own save")
+loaded = assert(loaded)
 eq(loaded:length(), 2, "loaded moves")
 eq(loaded:getViewIndex(), 2, "loaded view at latest")
 eq(loaded:getViewedBoard(), "B2", "loaded board")
@@ -86,4 +87,5 @@ eq(GameHistory.fromSavedTable({ boardList = {} }), nil, "old-format save rejecte
 eq(GameHistory.fromSavedTable({ version = 1, boards = { "B0" }, moves = { {} } }), nil, "inconsistent save rejected")
 
 print(("%d checks, %d failures"):format(checks, failures))
+---@diagnostic disable-next-line: undefined-global -- desktop Lua
 os.exit(failures == 0 and 0 or 1)

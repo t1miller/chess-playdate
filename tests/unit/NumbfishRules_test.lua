@@ -178,4 +178,5 @@ eq(NF.Game.fromSavedTable({ moves = { "e2e5" } }), nil, "illegal saved move reje
 eq(NF.Game.fromSavedTable(nil), nil, "no save")
 
 print(("%d checks, %d failures"):format(checks, failures))
+---@diagnostic disable-next-line: undefined-global -- desktop Lua
 os.exit(failures == 0 and 0 or 1)

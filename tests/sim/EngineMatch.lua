@@ -54,7 +54,7 @@ local function squareName(index)
     return Board.squareName(Board.squareIndexToFileRank(index))
 end
 
-local book = nil
+local book ---@type table
 local function loadBook()
     local path = "engine/numbfish/books/Perfect2021.bin"
     local f = assert(playdate.file.open(path, playdate.file.kFileRead))

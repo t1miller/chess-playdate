@@ -25,11 +25,9 @@ local SELECT_SQUARE_Z <const> = -965
 -- flipping goes through squareToScreen / screenToSquare.
 class('BoardGrid').extends()
 
-local selfself = nil
 function BoardGrid:init(isUserWhite)
 	BoardGrid.super.init(self)
 
-	selfself = self
 	self.isUserWhite = isUserWhite
 	self.clicked = {
 		{ -1, -1, "", "" },
@@ -69,7 +67,10 @@ function BoardGrid:init(isUserWhite)
 	self.gridview:setNumberOfColumns(8)
 	self.gridview:setNumberOfRows(8)
 	self.gridview:setContentInset(6, 6, 6, 6)
-	self.gridview.drawCell = self.drawCell
+	-- the gridview calls drawCell(gridview, ...); route it to this board
+	self.gridview.drawCell = function(_, section, row, column, selected, x, y, width, height)
+		self:drawCell(section, row, column, selected, x, y, width, height)
+	end
 	self.gridview.changeRowOnColumnWrap = false
 
 	self:drawWoodBackground()
@@ -234,17 +235,18 @@ function BoardGrid:drawCell(section, row, column, selected, x, y, width, height)
 
 	-- add background to selected cell
 	if selected then
-		selfself:drawHighlightedCell(row, column, x, y)
+		self:drawHighlightedCell(row, column, x, y)
 	end
 
 	-- add background to clicked cell
-	if selfself.clicked[#selfself.clicked][1] == row and selfself.clicked[#selfself.clicked][2] == column then
-		selfself:drawClickedCell(row, column, x, y)
+	local clicked = self.clicked[#self.clicked]
+	if clicked[1] == row and clicked[2] == column then
+		self:drawClickedCell(row, column, x, y)
 	end
 
 	-- draw piece image; there's no board yet while the game is loading
-	if selfself.board ~= nil then
-		selfself:drawPieceSprite(row, column)
+	if self.board ~= nil then
+		self:drawPieceSprite(row, column)
 	end
 end
 
@@ -389,7 +391,7 @@ end
 
 function BoardGrid:drawWoodBackground()
 	printDebug("BoardGrid: drawWoodBackground()", DEBUG)
-	local backgroundImg = img.new("images/wood")
+	local backgroundImg = assert(img.new("images/wood"), "missing images/wood")
 	backgroundImg = backgroundImg:fadedImage(.5, img.kDitherTypeFloydSteinberg)
 	self.backgroundSprite = gfx.sprite.new(backgroundImg)
 	self.backgroundSprite:setCenter(0, 0)

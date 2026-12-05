@@ -12,6 +12,11 @@
 import "CoreLibs/graphics"
 
 local gfx <const> = playdate.graphics
+
+-- reference data from tests/fixtures, filled in by the files the runner
+-- generates (simtests/fixtures/*.lua)
+---@type table<string, any>
+SIM_FIXTURES = SIM_FIXTURES or {}
 local now <const> = playdate.getCurrentTimeMilliseconds
 
 SimTest = {

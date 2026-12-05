@@ -27,6 +27,8 @@ local function hex(hi, lo)
     return ("%08x%08x"):format(hi, lo)
 end
 
+
+---@diagnostic disable-next-line: undefined-global -- desktop Lua
 local file = assert(io.open("src/engine/numbfish/books/Perfect2021.bin", "rb"))
 local book = NF.Book.new(file:read("a"))
 file:close()
@@ -58,4 +60,5 @@ eq(book:pickMove(start, function(n) return n end), "g1f3", "highest roll picks t
 eq(book:pickMove(NF.Game.new("8/8/8/8/8/8/8/K6k w - - 0 1")), nil, "no book move out of book")
 
 print(("%d checks, %d failures"):format(checks, failures))
+---@diagnostic disable-next-line: undefined-global -- desktop Lua
 os.exit(failures == 0 and 0 or 1)

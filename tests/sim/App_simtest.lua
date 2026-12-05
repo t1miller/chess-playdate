@@ -7,7 +7,8 @@ import "game/GameHistory"
 
 local START <const> = "rnbqkbnr\npppppppp\n........\n........\n........\n........\nPPPPPPPP\nRNBQKBNR\n"
 
-local vm = nil
+-- created by the first app test, then shared
+local vm ---@type ChessViewModel
 
 local function waitForGameReady()
     SimTest.waitUntil(function() return vm.isGameReady end, 30, "game to be ready")

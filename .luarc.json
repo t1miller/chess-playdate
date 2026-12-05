@@ -1,0 +1,54 @@
+{
+  "$schema": "https://raw.githubusercontent.com/LuaLS/vscode-lua/master/setting/schema.json",
+  "runtime.version": "Lua 5.4",
+  "runtime.nonstandardSymbol": [
+    "+=",
+    "-=",
+    "*=",
+    "/=",
+    "//=",
+    "%=",
+    "<<=",
+    ">>=",
+    "&=",
+    "|=",
+    "^="
+  ],
+  "runtime.special": {
+    "import": "require"
+  },
+  "runtime.builtin": {
+    "io": "disable",
+    "os": "disable",
+    "package": "disable"
+  },
+  "workspace.library": [
+    "/Users/trentonrobison/Developer/playdate-luacats"
+  ],
+  "workspace.checkThirdParty": false,
+  "workspace.preloadFileSize": 1000,
+  "workspace.ignoreDir": [
+    ".vscode",
+    "*.pdx",
+    "build",
+    "c",
+    "tests/fixtures",
+    "Source"
+  ],
+  "diagnostics.globals": [
+    "import",
+    "ethereal"
+  ],
+  "diagnostics.disable": [
+    "lowercase-global"
+  ],
+  "diagnostics.severity": {
+    "duplicate-set-field": "Hint"
+  },
+  "format.enable": true,
+  "format.defaultConfig": {
+    "indent_style": "space",
+    "indent_size": "4"
+  },
+  "runtime.plugin": ".luals/playdate_class_plugin.lua"
+}

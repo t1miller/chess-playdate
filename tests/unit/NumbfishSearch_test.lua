@@ -36,4 +36,5 @@ for _, case in ipairs(cases) do
 end
 
 print(("%d checks, %d failures"):format(checks, failures))
+---@diagnostic disable-next-line: undefined-global -- desktop Lua
 os.exit(failures == 0 and 0 or 1)
