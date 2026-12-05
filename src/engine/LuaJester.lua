@@ -3917,7 +3917,7 @@ function SetFen(fen)
     for i = 0, l - 1, 1 do
         ch = string.sub(fen, i + 1, i + 1)
         pt = string.byte(ch, 1) - 48
-        if (pt > 0 and pt < 8) then
+        if (pt > 0 and pt <= 8) then -- digits 1-8 are runs of empty squares
             repeat
                 fen2 = fen2 .. " "
                 pt = pt - 1
