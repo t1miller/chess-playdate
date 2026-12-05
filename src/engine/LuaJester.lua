@@ -4459,12 +4459,6 @@ function ChessGame:setCapturedPieceScoreChanges()
 end
 
 function ChessGame:toSavedTable()
-    if self:isComputerThinking() then
-        -- user quit in the middle of computers move
-        -- undo users move before saving
-        self:undoLastTwoMoves()
-    end
-
     -- only save non empty values
     local Js_movesListSize = nonZeroNestedTableSize(Js_movesList)
     local Js_movesListCopy = {}

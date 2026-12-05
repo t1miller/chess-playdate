@@ -46,6 +46,9 @@ function ChessViewModel:init()
     self.progressBar = ProgressBar(260, 160)
     self.toast = Toast()
 
+    -- persisted game, loaded once the engine finishes initializing
+    self.gameSave = GameSave()
+
     -- setup engine
     self.chessGame = ChessGame()
     self.chessGame:setDifficulty(
@@ -64,11 +67,15 @@ function ChessViewModel:changeColor()
 end
 
 function ChessViewModel:newGame(isUserWhite, gameJustLaunched)
+    -- false until the engine is initialized and any saved game is restored
+    self.isGameReady = false
 
     if gameJustLaunched then
         self.toast:show("Loading chess engine", 300, true)
     else
         self.toast:show("Restarting chess engine", 60, true)
+        -- user chose to abandon the current game
+        self.gameSave:delete()
     end
 
     if isUserWhite ~= self.isUserWhite then
@@ -93,14 +100,11 @@ function ChessViewModel:newGame(isUserWhite, gameJustLaunched)
             self.progressBar:hide()
 
             local loadedGame = false
-            if gameJustLaunched then
-                self.gameSave = GameSave()
-                if self.gameSave:exists() then
-                    -- todo handle case when color is black
-                    self:loadPrevGame()
-                    self.toast:show("Loaded previous game.", 60)
-                    loadedGame = true
-                end
+            if gameJustLaunched and self.gameSave:exists() then
+                -- todo handle case when color is black
+                self:loadPrevGame()
+                self.toast:show("Loaded previous game.", 60)
+                loadedGame = true
             end
             -- self.progressBar:show()
             -- self.boardGrid:addBoard(self.chessGame:getBoard())
@@ -122,6 +126,7 @@ function ChessViewModel:newGame(isUserWhite, gameJustLaunched)
                 self:getComputersMove()
             end
             playSoundGameState(self.chessGame:getState())
+            self.isGameReady = true
         end
     )
 end
@@ -205,20 +210,27 @@ function ChessViewModel:loadPrevGame()
     -- todo is this neccessary
     self.capturedPieces:addPieces(self.chessGame:getMissingPieces())
 
-    self.gameSave:delete()
+    -- the save file is kept until a newer save replaces it, so quitting
+    -- while the computer is thinking still leaves a game to resume
 end
 
 function ChessViewModel:saveGame()
-    if self.chessGame:getState() ~= GAME_STATE.NEW_GAME
-        and not self.chessGame:isComputerThinking() then
-
-        -- if computer is mid move the entire game wont be saved
-        -- its difficult to handle the case were computer is mid move
-        self.gameSave:put(GAME_SAVE_KEYS.BoardGrid,self.boardGrid:toSavedTable())
-        self.gameSave:put(GAME_SAVE_KEYS.MoveGrid,self.moveGrid:toSavedTable())
-        self.gameSave:put(GAME_SAVE_KEYS.ChessGame,self.chessGame:toSavedTable())
-        self.gameSave:save()
+    -- engine state is in flux while loading or searching; leave the
+    -- previous save untouched rather than write a corrupt one
+    if not self.isGameReady or self.chessGame:isComputerThinking() then
+        return
     end
+
+    if self.chessGame:getState() == GAME_STATE.NEW_GAME then
+        -- nothing worth resuming (e.g. undid back to the start)
+        self.gameSave:delete()
+        return
+    end
+
+    self.gameSave:put(GAME_SAVE_KEYS.BoardGrid,self.boardGrid:toSavedTable())
+    self.gameSave:put(GAME_SAVE_KEYS.MoveGrid,self.moveGrid:toSavedTable())
+    self.gameSave:put(GAME_SAVE_KEYS.ChessGame,self.chessGame:toSavedTable())
+    self.gameSave:save()
 end
 
 function ChessViewModel:cranked()
