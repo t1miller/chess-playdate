@@ -1,0 +1,43 @@
+-- Board: helpers for the engine's board string and square names.
+--
+-- All coordinates here are absolute: file 1..8 = a..h, rank 1..8, with
+-- white's back rank as rank 1. Flipping the board for a player who plays
+-- black is the view's job (see BoardGrid:squareToScreen).
+--
+-- A board string is 8 lines of 8 characters plus "\n", rank 8 first:
+--   rnbqkbnr\n
+--   pppppppp\n
+--   ...
+--   RNBQKBNR\n
+-- Uppercase is white, lowercase is black, "." is an empty square.
+
+Board = {}
+
+Board.FILES = { "a", "b", "c", "d", "e", "f", "g", "h" }
+Board.EMPTY = "."
+
+-- "e4" for file 5, rank 4
+function Board.squareName(file, rank)
+    return Board.FILES[file] .. tostring(rank)
+end
+
+-- the piece character at a square
+function Board.pieceAt(boardStr, file, rank)
+    local idx = (8 - rank) * 9 + file
+    return string.sub(boardStr, idx, idx)
+end
+
+-- the engine numbers squares 0..63 from a1 (0) to h8 (63)
+function Board.squareIndexToFileRank(square)
+    -- math.floor keeps the results integers even if the engine hands us a float
+    return math.floor(square % 8) + 1, math.floor(square / 8) + 1
+end
+
+-- the board turned 180 degrees, i.e. as seen from black's side
+function Board.rotate(boardStr)
+    local rows = {}
+    for row in string.gmatch(boardStr, "[^\n]+") do
+        table.insert(rows, 1, string.reverse(row))
+    end
+    return table.concat(rows, "\n") .. "\n"
+end

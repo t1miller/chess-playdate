@@ -6,14 +6,17 @@
 --   * lastMove: what the most recent move did (captured, castled, check, ...),
 --               or nil when the last action was not a completed move
 -- plus a flag for a user move rejected because it would leave the king in check.
+--
+-- Boards and moves use absolute coordinates (white at the bottom) regardless
+-- of which color the user plays; the view flips them for display.
 
 import "CoreLibs/object"
 
 import 'helper/Utils'
 import 'engine/LuaJester'
+import 'game/Board'
 
 local DEBUG <const> = false
-local floor <const> = math.floor
 local getTime <const> = playdate.getElapsedTime
 local Engine <const> = JesterEngine
 
@@ -62,18 +65,11 @@ local function removeLastTwoMovesPgn()
     end
 end
 
-local function rotateBoard(boardStr)
-    local board = splitString(boardStr,"\n")
-    reverseItemsInRows(board)
-    reverseRows(board)
-    return board[1].."\n"..
-           board[2].."\n"..
-           board[3].."\n"..
-           board[4].."\n"..
-           board[5].."\n"..
-           board[6].."\n"..
-           board[7].."\n"..
-           board[8].."\n"
+-- the move the engine just played, as absolute squares
+local function lastEngineMove()
+    local fromFile, fromRank = Board.squareIndexToFileRank(Js_origSquare)
+    local toFile, toRank = Board.squareIndexToFileRank(Js_destSquare)
+    return { fromFile = fromFile, fromRank = fromRank, toFile = toFile, toRank = toRank }
 end
 
 class('ChessGame').extends()
@@ -98,8 +94,8 @@ function ChessGame:newGame(isUserWhite, onProgressCallback, onDoneCallback)
         self.timer = nil
     end
     self.isUserWhite = isUserWhite
-    self.computersMove = {}
-    self.usersMove = {}
+    self.computersMove = nil
+    self.usersMove = nil
     self.gameLoading = true
     local newGameCoroutine = coroutine.create(function()
         Engine.initGame()
@@ -127,9 +123,7 @@ function ChessGame:moveUser(from, to)
         return false
     end
 
-    local oldRow, oldCol = self:squareToRowCol(Js_origSquare)
-    local newRow, newCol = self:squareToRowCol(Js_destSquare)
-    self.usersMove = {oldRow, oldCol, newRow, newCol}
+    self.usersMove = lastEngineMove()
 
     self:recordMove(true)
     return true
@@ -144,9 +138,7 @@ function ChessGame:moveComputer(onProgressCallback, onDoneCallback)
         Engine.play()
         printDebug("ChessGame: Jst_Play done", DEBUG)
 
-        local oldRow, oldCol = self:squareToRowCol(Js_origSquare)
-        local newRow, newCol = self:squareToRowCol(Js_destSquare)
-        self.computersMove = {oldRow, oldCol, newRow, newCol}
+        self.computersMove = lastEngineMove()
 
         printDebug("ChessGame: nodes searched= " .. Js_cCompNodes .. " time=" .. getTime().." depth="..Js_maxDepth, DEBUG)     -- to see performance
         self:recordMove(false)
@@ -277,13 +269,9 @@ function ChessGame:getMissingPieces(board)
     return pieceCount
 end
 
+-- board string with white at the bottom (see game/Board.lua)
 function ChessGame:getBoard()
-    local boardStr = Engine.getBoard()
-    if self.isUserWhite then
-        return boardStr
-    else
-        return rotateBoard(boardStr)
-    end
+    return Engine.getBoard()
 end
 
 function ChessGame:getPGNMoves()
@@ -302,25 +290,14 @@ function ChessGame:getPGNMoves()
     return reverseTable(moves)
 end
 
+-- {fromFile, fromRank, toFile, toRank} of the computer's last move
 function ChessGame:getComputersMove()
     return self.computersMove
 end
 
+-- {fromFile, fromRank, toFile, toRank} of the user's last move
 function ChessGame:getUsersMove()
     return self.usersMove
-end
-
--- 56,57,58,59,60,61,62,63
--- ...
--- 7,6,5,4,3,2,1,0
-function ChessGame:squareToRowCol(square)
-    local row = floor(8 - (square+1)/8 + 1)
-    local col = square % 8 + 1
-    if self.isUserWhite == false then
-        row = 9 - row
-        col = 9 - col
-    end
-    return row, col
 end
 
 -- debug positions, for testing in the simulator
@@ -459,8 +436,6 @@ function ChessGame:toSavedTable()
         ["Js_pgn"] = Js_pgn,
         -- end of InitGame()
         -- start of ChessGame
-        ["computersMove"] = self.computersMove,
-        ["usersMove"] = self.usersMove,
         -- ["computerThinking"] = self.computerThinking
         -- end of ChessGame
     }
@@ -559,8 +534,8 @@ function ChessGame:initFromSavedTable(data)
         Js_pgn = data["Js_pgn"]
         -- end of InitGame()
         -- start of ChessGame
-        self.computersMove = data["computersMove"]
-        self.usersMove = data["usersMove"]
+        self.computersMove = nil
+        self.usersMove = nil
         -- self.computerThinking = data["computerThinking"]
         -- end of ChessGame
 

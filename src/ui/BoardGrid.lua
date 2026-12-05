@@ -7,6 +7,7 @@ import 'engine/sunfish' -- for help highlighting squares piece can move to
 
 import 'helper/Utils'
 import 'helper/ImageCache'
+import 'game/Board'
 import 'ui/Shape'
 import 'ui/Piece'
 
@@ -19,38 +20,12 @@ local BOARD_SQUARES_Z <const> = -980
 local CLICKED_SQUARE_Z <const> = -970
 local PIECE_IMAGE_Z <const> = -960
 local SELECT_SQUARE_Z <const> = -965
-local FILES <const> = {
-	[1] = "a",
-	[2] = "b",
-	[3] = "c",
-	[4] = "d",
-	[5] = "e",
-	[6] = "f",
-	[7] = "g",
-	[8] = "h",
-}
----------------
-----Boards-----
----------------
--- user white board
--- rnbqkbnr\n
--- pppppppp\n
--- ........\n
--- ........\n
--- ........\n
--- ........\n
--- PPPPPPPP\n
--- RNBQKBNR\n
---
--- user black board
--- RNBQKBNR\n
--- PPPPPPPP\n
--- ........\n
--- ........\n
--- ........\n
--- ........\n
--- pppppppp\n
--- rnbqkbnr\n
+local SAVE_ORIENTATION_ABSOLUTE <const> = "absolute"
+
+-- Screen coordinates: row 1..8 top to bottom, column 1..8 left to right.
+-- Boards and moves from ChessGame are absolute (white at the bottom); when
+-- the user plays black the board is shown rotated 180 degrees. All
+-- flipping goes through squareToScreen / screenToSquare.
 class('BoardGrid').extends()
 
 local selfself = nil
@@ -107,9 +82,31 @@ function BoardGrid:init(isUserWhite)
 	self:setupInputHandler()
 end
 
+-- screen row, column for an absolute square
+function BoardGrid:squareToScreen(file, rank)
+	if self.isUserWhite then
+		return 9 - rank, file
+	else
+		return rank, 9 - file
+	end
+end
+
+-- absolute file, rank for a screen row, column
+function BoardGrid:screenToSquare(row, col)
+	if self.isUserWhite then
+		return col, 9 - row
+	else
+		return 9 - col, row
+	end
+end
+
+-- move = {fromFile, fromRank, toFile, toRank}; stored in screen
+-- coordinates {fromRow, fromCol, toRow, toCol} for the move animation
 function BoardGrid:addMove(move, callback)
 	printDebug("BoardGrid: move added to the list",DEBUG)
-	table.insert(self.moveList, move)
+	local fromRow, fromCol = self:squareToScreen(move.fromFile, move.fromRank)
+	local toRow, toCol = self:squareToScreen(move.toFile, move.toRank)
+	table.insert(self.moveList, {fromRow, fromCol, toRow, toCol})
 	self.animationDoneCallback = callback
 end
 
@@ -170,18 +167,18 @@ function BoardGrid:isLightSquare(row, col)
 	return (row + col) % 2 == 0
 end
 
+-- piece at a screen row, column of the visible board
 function BoardGrid:getPieceAt(row, col)
-	local idx = (row - 1) * 9 + col
-	local piece = string.sub(self.boardList[self.boardListIdx], idx, idx)
-	return piece
+	local file, rank = self:screenToSquare(row, col)
+	return Board.pieceAt(self.boardList[self.boardListIdx], file, rank)
 end
 
--- todo change this to support white and black
+-- returns the previously and currently clicked square names, e.g. "e2", "e4"
 function BoardGrid:clickCell()
 	printDebug("BoardGrid: clickCell()", DEBUG)
 	local _, r, c = self.gridview:getSelection()
 	local piece = self:getPieceAt(r, c)
-	local position = iif(self.isUserWhite, FILES[c] .. tostring(9 - r),  FILES[9-c] .. tostring(r))
+	local position = Board.squareName(self:screenToSquare(r, c))
 
 	self.clicked[1] = self.clicked[2]
 	self.clicked[2] =  { r, c, position, piece }
@@ -189,7 +186,7 @@ function BoardGrid:clickCell()
 		printDebug("BoardGrid: clickCell() drawing", DEBUG)
 		self:drawBoardGrid()
 	end
-	self:drawAvailableMoves(FILES[c] .. tostring(9 - r))
+	self:drawAvailableMoves(r, c)
 	return self.clicked[1][3], self.clicked[2][3]
 end
 
@@ -345,9 +342,14 @@ function BoardGrid:clearAvailableMoves()
 	self.availableMovesSprites = {}
 end
 
-function BoardGrid:drawAvailableMoves(position)
-	self.availableMoves = {}
-	self.availableMoves = getMoveOptions(self.isUserWhite, position, self.boardList[self.boardListIdx])
+-- highlight where the piece at a screen row, column can move
+function BoardGrid:drawAvailableMoves(row, col)
+	-- sunfish works on the board as shown on screen, with the user's
+	-- pieces moving up, and returns screen rows and columns
+	local board = self.boardList[self.boardListIdx]
+	local screenBoard = iif(self.isUserWhite, board, Board.rotate(board))
+	local screenSquare = Board.squareName(col, 9 - row)
+	self.availableMoves = getMoveOptions(self.isUserWhite, screenSquare, screenBoard)
 
 	self:clearAvailableMoves()
 
@@ -385,26 +387,18 @@ end
 
 function BoardGrid:drawFiles()
 	printDebug("BoardGrid: drawFiles()", DEBUG)
-	for i = 1, #FILES do
-		local textSprite
-		if self.isUserWhite then
-			textSprite = self:drawText(FILES[i], 7 + i * 27, 230)
-		else
-			textSprite = self:drawText(FILES[i], 7 + (9-i) * 27, 230)
-		end
+	for file = 1, 8 do
+		local _, col = self:squareToScreen(file, 1)
+		local textSprite = self:drawText(Board.FILES[file], 7 + col * 27, 230)
 		table.insert(self.rankAndFileSprites, textSprite)
 	end
 end
 
 function BoardGrid:drawRanks()
 	printDebug("BoardGrid: drawRanks()", DEBUG)
-	for i = 1, 8 do
-		local textSprite
-		if self.isUserWhite then
-			textSprite = self:drawText(tostring(i), 11, (9-i) * 27 - 6)
-		else
-			textSprite = self:drawText(tostring(i), 11, i * 27 - 6)
-		end
+	for rank = 1, 8 do
+		local row, _ = self:squareToScreen(1, rank)
+		local textSprite = self:drawText(tostring(rank), 11, row * 27 - 6)
 		table.insert(self.rankAndFileSprites, textSprite)
 	end
 end
@@ -520,12 +514,19 @@ function BoardGrid:toSavedTable()
 	return {
 		boardList = self.boardList,
 		boardListIdx = #self.boardList,
-		moveList = self.moveList
+		moveList = self.moveList,
+		orientation = SAVE_ORIENTATION_ABSOLUTE,
 	}
 end
 
 function BoardGrid:initFromSavedTable(data)
 	self.boardList = data["boardList"]
+	-- older saves stored boards as shown on screen (rotated when playing black)
+	if data["orientation"] ~= SAVE_ORIENTATION_ABSOLUTE and not self.isUserWhite then
+		for i = 1, #self.boardList do
+			self.boardList[i] = Board.rotate(self.boardList[i])
+		end
+	end
 	self.boardListIdx = data["boardListIdx"]
 	self.moveList = data["moveList"]
 	self:drawBoardGrid()
