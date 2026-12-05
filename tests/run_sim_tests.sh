@@ -13,8 +13,7 @@
 #
 # SIM_TEST_SRC=<dir> tests a different source folder instead of src/
 # (e.g. a scratch copy with a deliberate bug, to check a test catches it).
-# SIM_TEST_MAIN=<file> uses another entry point instead of tests/sim/main.lua
-# (e.g. tests/sim/match_main.lua for the long engine match).
+# SIM_TEST_MAIN=<file> uses another entry point instead of tests/sim/main.lua.
 #
 # SIM_TEST_DEVICE=1 runs the tests on a connected, unlocked Playdate
 # instead: the build gets the device engine too, is copied to the device

@@ -1,12 +1,11 @@
 -- The Numbfish engine inside the Playdate's own Lua runtime, which uses
 -- 32-bit numbers (desktop Lua uses 64-bit). Same reference data as the
--- unit tests in tests/unit/Numbfish*_test.lua.
+-- unit tests in tests/unit/Numbfish*_test.lua (the rules and the book).
 
 import "engine/numbfish/Numbfish"
 import "engine/numbfish/NumbfishNotation"
 import "engine/numbfish/NumbfishGame"
 import "engine/numbfish/NumbfishBook"
-import "simtests/fixtures/numbfish_search_reference"
 import "simtests/fixtures/rules_reference"
 import "simtests/fixtures/book_reference"
 
@@ -24,28 +23,6 @@ end
 SimTest.add("numbfish: the Playdate runtime uses 32-bit integers", function()
     SimTest.expectEq(math.maxinteger, 0x7FFFFFFF, "math.maxinteger")
 end)
-
-SimTest.add("numbfish: search matches the Python original", function()
-    local totalNodes, start = 0, playdate.getCurrentTimeMilliseconds()
-    for _, case in ipairs(SIM_FIXTURES.numbfish_search_reference) do
-        local pos = NF.parseFEN(case.fen)
-        local history = {}
-        for _, fen in ipairs(case.history) do history[NF.parseFEN(fen).board] = true end
-        local searcher = NF.Searcher.new()
-        searcher:startSearch(pos, history)
-        for _, want in ipairs(case.depths) do
-            local move, score = searcher:searchDepth(want.depth)
-            local label = case.name .. " depth " .. want.depth
-            SimTest.expectEq(move and NF.moveToUci(pos, move) or nil, want.move, label .. " move")
-            SimTest.expectEq(score, want.score, label .. " score")
-            SimTest.expectEq(searcher.nodes, want.nodes, label .. " nodes")
-        end
-        totalNodes += searcher.nodes
-        SimTest.waitFrames(1)
-    end
-    local ms = playdate.getCurrentTimeMilliseconds() - start
-    SimTest.print(("numbfish: %d nodes in %d ms (Simulator speed, not device)"):format(totalNodes, ms))
-end, { simulatorOnly = true }) -- Lua numbfish is ~60x slower on the device
 
 local function perft(pos, depth)
     local total = 0

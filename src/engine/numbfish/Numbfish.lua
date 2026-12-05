@@ -2,11 +2,11 @@
 --
 -- Numbfish (https://github.com/dimdano/numbfish) is a Python engine by
 -- Dimitrios Danopoulos built on Sunfish (https://github.com/thomasahle/sunfish)
--- by Thomas Ahle. This file ports numbfish.py: the board, move generation,
--- piece-square evaluation and the MTD-bi search, without the NNUE evaluation
--- (its 42 MB of weights don't fit a Playdate). It searches exactly like the
--- original with use_classical=True; tests/unit/NumbfishSearch_test.lua
--- checks moves, scores and node counts against the Python version.
+-- by Thomas Ahle. This file ports the parts of numbfish.py the game's rules
+-- need: the board, move generation and piece-square move values (used to
+-- detect king captures). The game's computer player is Ethereal (C); the
+-- port of numbfish's search was removed once it was no longer used (see
+-- the git history).
 --
 -- Licensed under the GNU GPL v3, like numbfish and sunfish (see LICENSE).
 --
@@ -25,15 +25,11 @@
 ---An engine move: from * 256 + to, squares numbered 0..119 (see above).
 ---@alias EngineMove integer
 
----Set of board strings already seen in a game (for repetition draws).
----@alias SearchHistory table<string, boolean>
-
 Numbfish = {}
 local NF = Numbfish
 
-local byte, sub, find = string.byte, string.sub, string.find
+local byte, sub = string.byte, string.sub
 local reverse, gsub = string.reverse, string.gsub
-local tsort = table.sort
 
 ------------------------------------------------------------------------------
 -- Piece-square tables
@@ -148,11 +144,6 @@ local MATE_LOWER = PIECE.K - 10 * PIECE.Q
 local MATE_UPPER = PIECE.K + 10 * PIECE.Q
 NF.MATE_LOWER, NF.MATE_UPPER = MATE_LOWER, MATE_UPPER
 
--- search tuning
-local QS_LIMIT = 219
-local EVAL_ROUGHNESS = 13
--- clear the transposition tables past this many entries (memory guard)
-NF.TABLE_SIZE = 200000
 
 -- byte codes
 local B_SPACE, B_NEWLINE, B_DOT = byte(" "), byte("\n"), byte(".")
@@ -377,58 +368,13 @@ function Position:value(move)
 end
 
 ------------------------------------------------------------------------------
--- Search
+-- Check detection
 ------------------------------------------------------------------------------
 
----@class NumbfishSearcher
----@field tpScore table<string, integer[]> {lower, upper} bounds by position, depth and root
----@field tpScoreSize integer
----@field tpMove table<string, EngineMove> best (killer) move by position
----@field tpMoveSize integer
----@field history SearchHistory
----@field nodes integer
----@field onNode fun(nodes: integer)? called at every node
----@field root NumbfishPosition?
-local Searcher = {}
-Searcher.__index = Searcher
-NF.Searcher = Searcher
-
----@return NumbfishSearcher
-function Searcher.new()
-    return setmetatable({
-        tpScore = {}, tpScoreSize = 0,
-        tpMove = {}, tpMoveSize = 0,
-        -- set of board strings already seen in the game; reaching one again
-        -- is scored as a draw
-        history = {},
-        nodes = 0,
-        -- optional function(nodes) called at every node; the game uses it
-        -- to yield to the UI and to stop the search when time is up
-        onNode = nil,
-    }, Searcher)
-end
-
-local function hasPiecesOtherThanPawnsAndKing(board)
-    return find(board, "[RBNQ]") ~= nil
-end
-
--- moves sorted best first by value, keeping generation order for ties
--- (Python's sorted() is stable)
-local function sortedMoves(pos)
-    local moves = pos:genMoves()
-    local values, order = {}, {}
-    for k, m in ipairs(moves) do
-        values[m] = pos:value(m)
-        order[m] = k
-    end
-    tsort(moves, function(a, b)
-        local va, vb = values[a], values[b]
-        if va ~= vb then return va > vb end
-        return order[a] < order[b]
-    end)
-    return moves, values
-end
-
+-- true if the side to move can capture the opponent's king (including the
+-- squares a castling king passed through): the previous move was illegal
+---@param pos NumbfishPosition
+---@return boolean
 local function isDead(pos)
     for _, m in ipairs(pos:genMoves()) do
         if pos:value(m) >= MATE_LOWER then return true end
@@ -436,161 +382,6 @@ local function isDead(pos)
     return false
 end
 NF.canKillKing = isDead
-
---[[ returns r where
-        s(pos) <= r < gamma    if gamma > s(pos)
-        gamma <= r <= s(pos)   if gamma <= s(pos) ]]
----@param pos NumbfishPosition
----@param gamma integer
----@param depth integer
----@param root boolean
----@return integer
-function Searcher:bound(pos, gamma, depth, root)
-    self.nodes = self.nodes + 1
-    if self.onNode then self.onNode(self.nodes) end
-
-    -- depth <= 0 is quiescence search
-    if depth < 0 then depth = 0 end
-
-    -- numbfish is a king-capture engine: check we still have a king
-    if pos.score <= -MATE_LOWER then
-        return -MATE_UPPER
-    end
-
-    -- positions already seen in the game count as draws
-    if not root and self.history[pos.board] then
-        return 0
-    end
-
-    -- look in the table for a previous search of this position
-    local key = pos:key()
-    local scoreKey = key .. "|" .. depth .. (root and "r" or "")
-    local entry = self.tpScore[scoreKey]
-    local entryLower, entryUpper = -MATE_UPPER, MATE_UPPER
-    if entry then entryLower, entryUpper = entry[1], entry[2] end
-
-    if entryLower >= gamma and (not root or self.tpMove[key] ~= nil) then
-        return entryLower
-    end
-    if entryUpper < gamma then
-        return entryUpper
-    end
-
-    local best = -MATE_UPPER
-    local tpMove = self.tpMove
-
-    -- records a (move, score); returns true on a beta cutoff
-    local function try(move, score)
-        if score > best then best = score end
-        if best >= gamma then
-            if self.tpMoveSize > NF.TABLE_SIZE then
-                self.tpMove, self.tpMoveSize = {}, 0
-                tpMove = self.tpMove
-            end
-            if tpMove[key] == nil and move ~= nil then
-                self.tpMoveSize = self.tpMoveSize + 1
-            end
-            -- save the move for pv construction and the killer heuristic
-            tpMove[key] = move
-            return true
-        end
-        return false
-    end
-
-    local done = false
-
-    -- first try not moving at all, if we have a major or minor piece
-    -- (zugzwang is too likely otherwise)
-    if depth > 0 and not root and hasPiecesOtherThanPawnsAndKing(pos.board) then
-        done = try(nil, -self:bound(pos:nullmove(), 1 - gamma, depth - 3, false))
-    end
-
-    -- in quiescence search, standing pat is the "null move"
-    if not done and depth == 0 then
-        done = try(nil, pos.score)
-    end
-
-    -- then the killer move; in quiescence search it must be a capture
-    if not done then
-        local killer = self.tpMove[key]
-        if killer ~= nil and (depth > 0 or pos:value(killer) >= QS_LIMIT) then
-            done = try(killer, -self:bound(pos:move(killer), 1 - gamma, depth - 1, false))
-        end
-    end
-
-    -- then all the other moves
-    if not done then
-        local moves, values = sortedMoves(pos)
-        for _, m in ipairs(moves) do
-            if depth > 0 or values[m] >= QS_LIMIT then
-                if try(m, -self:bound(pos:move(m), 1 - gamma, depth - 1, false)) then
-                    break
-                end
-            end
-        end
-    end
-
-    -- Stalemate checking: if we failed low because we have no legal moves,
-    -- the score is a draw rather than -infinity unless we're in check.
-    if best < gamma and best < 0 and depth > 0 then
-        local allDead = true
-        for _, m in ipairs(pos:genMoves()) do
-            if not isDead(pos:move(m)) then
-                allDead = false
-                break
-            end
-        end
-        if allDead then
-            local inCheck = isDead(pos:nullmove())
-            best = inCheck and -MATE_UPPER or 0
-        end
-    end
-
-    if self.tpScoreSize > NF.TABLE_SIZE then
-        self.tpScore, self.tpScoreSize = {}, 0
-    end
-    if self.tpScore[scoreKey] == nil then
-        self.tpScoreSize = self.tpScoreSize + 1
-    end
-    if best >= gamma then
-        self.tpScore[scoreKey] = { best, entryUpper }
-    else
-        self.tpScore[scoreKey] = { entryLower, best }
-    end
-
-    return best
-end
-
--- Start a new search from pos. history: set of board strings seen in the
--- game (see Searcher.history). Then call searchDepth(1), searchDepth(2), ...
----@param pos NumbfishPosition
----@param history SearchHistory?
-function Searcher:startSearch(pos, history)
-    self.nodes = 0
-    self.history = history or {}
-    self.tpScore, self.tpScoreSize = {}, 0
-    self.root = pos
-end
-
--- one iteration of iterative-deepening MTD-bi search; returns the best
--- move (or nil) and its score
----@param depth integer
----@return EngineMove? move
----@return integer score
-function Searcher:searchDepth(depth)
-    local pos = assert(self.root, "call startSearch first")
-    local lower, upper = -MATE_UPPER, MATE_UPPER
-    while lower < upper - EVAL_ROUGHNESS do
-        local gamma = (lower + upper + 1) // 2
-        local score = self:bound(pos, gamma, depth, true)
-        if score >= gamma then lower = score end
-        if score < gamma then upper = score end
-    end
-    self:bound(pos, lower, depth, true)
-    -- the bound() call just above always stores this root entry
-    local entry = assert(self.tpScore[pos:key() .. "|" .. depth .. "r"])
-    return self.tpMove[pos:key()], entry[1]
-end
 
 ------------------------------------------------------------------------------
 -- Square names and moves in coordinate notation

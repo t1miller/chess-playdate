@@ -1,12 +1,9 @@
 -- Engine benchmark to run ON A PLAYDATE (build with tests/build_device_bench.sh).
--- Measures the C engine (Ethereal) and the Lua engine (numbfish) on the
--- real hardware and shows the results on screen. bench.json is saved
+-- Measures the C engine (Ethereal) on the real hardware and shows the results on screen. bench.json is saved
 -- before every step, so if the device crashes it shows the step that did.
 
 import "CoreLibs/graphics"
 
-import "engine/numbfish/Numbfish"
-import "engine/numbfish/NumbfishNotation"
 
 local gfx <const> = playdate.graphics
 local now <const> = playdate.getCurrentTimeMilliseconds
@@ -83,20 +80,6 @@ local steps = {
     function() runEthereal("start", START, 1000) end,
     function() runEthereal("kiwipete", KIWIPETE, 1000) end,
     function() runEthereal("middlegame", MIDDLEGAME, 3000) end,
-    function()
-        local searcher = Numbfish.Searcher.new()
-        local pos = Numbfish.parseFEN(START)
-        searcher:startSearch(pos, {})
-        local t, depth = now(), 0
-        while now() - t < 2000 and depth < 20 do
-            depth += 1
-            searcher:searchDepth(depth)
-        end
-        local ms = now() - t
-        local nps = math.floor(searcher.nodes / math.max(ms, 1) * 1000)
-        results[#results + 1] = { engine = "numbfish", label = "start", ms = ms, depth = depth, nodes = searcher.nodes, nps = nps }
-        show(("Lua start %dms: d%d %d nps"):format(ms, depth, nps))
-    end,
     -- a 3 s search a 20 ms slice per frame, as the game does it
     function()
         ethereal.newGame()

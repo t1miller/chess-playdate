@@ -429,16 +429,6 @@ function Game:fullmoveNumber()
     return self.states[#self.states].fullmoveNumber
 end
 
--- board strings of every position so far, for the engine's repetition check
----@return SearchHistory
-function Game:searchHistory()
-    local history = {}
-    for _, s in ipairs(self.states) do
-        history[s.pos.board] = true
-    end
-    return history
-end
-
 -- a plain table that can be written to disk and restored with fromSavedTable
 ---@return SavedNumbfishGame
 function Game:toSavedTable()
