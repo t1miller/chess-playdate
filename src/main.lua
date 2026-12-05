@@ -3,6 +3,7 @@ import "CoreLibs/timer"
 
 import 'ChessViewModel'
 import 'helper/GameLoop'
+import 'debug/DebugLog'
 
 local chessViewModel = ChessViewModel()
 
@@ -14,8 +15,10 @@ end
 
 function playdate.gameWillTerminate()
     chessViewModel:saveGame()
+    DebugLog.flush()
 end
 
 function playdate.deviceWillSleep()
     chessViewModel:saveGame()
+    DebugLog.flush()
 end

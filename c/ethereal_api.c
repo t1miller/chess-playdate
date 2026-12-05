@@ -197,6 +197,29 @@ int ethereal_search_active(void) {
     return engine_task_active();
 }
 
+int ethereal_legal_moves(const char *fen, const char *moves, char *out, int outSize) {
+    static Board board;
+    static uint16_t legal[MAX_MOVES];
+    char str[6];
+    boardFromFEN(&board, fen, 0);
+    if (applyMoveList(&board, moves) != 0) return -1;
+    int size = genAllLegalMoves(&board, legal), count = 0, used = 0;
+    if (outSize < 1) return -1;
+    out[0] = '\0';
+    for (int i = 0; i < size; i++) {
+        moveToString(legal[i], str, board.chess960);
+        // one promotion per square, as a queen
+        if (str[4] != '\0' && str[4] != 'q') continue;
+        int len = (int) strlen(str);
+        if (used + len + 2 > outSize) return -1;
+        if (used > 0) out[used++] = ' ';
+        memcpy(out + used, str, len + 1);
+        used += len;
+        count++;
+    }
+    return count;
+}
+
 static struct { const char *fen; int depth; uint64_t nodes; } perftJob;
 
 static void perftTask(void *unused) {

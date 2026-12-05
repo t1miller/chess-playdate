@@ -16,10 +16,7 @@ end
 
 -- move the cursor to an absolute square and press A
 local function clickSquare(square)
-    local file = string.byte(square, 1) - string.byte("a") + 1
-    local rank = string.byte(square, 2) - string.byte("0")
-    local row, col = vm.boardGrid:squareToScreen(file, rank)
-    vm.boardGrid.gridview:setSelection(1, row, col)
+    vm.boardGrid:setCursorSquare(square)
     vm:gameStateMachine()
 end
 
@@ -45,15 +42,17 @@ local function expectSpritesMatchBoard(description)
     for row = 1, 8 do
         for col = 1, 8 do
             local want = grid:getPieceAt(row, col)
-            local entry = grid.piecesSprites[row][col]
+            local piece = grid:pieceSpriteAt(row, col)
             local where = ("%s: screen %d,%d"):format(description, row, col)
             if want == Board.EMPTY then
-                SimTest.expect(entry[2] == nil or entry[2] == Board.EMPTY, where .. " to be empty, sprite shows " .. tostring(entry[2]))
+                SimTest.expect(piece == nil, where .. " to be empty, sprite shows " .. tostring(piece and piece.pieceChar))
             else
-                SimTest.expectEq(entry[2], want, where .. " piece")
-                local x, y = grid:calculateXYfromRowCol(row, col)
-                SimTest.expect(entry[1].x == x and entry[1].y == y,
-                    ("%s sprite at %s,%s, square is at %s,%s"):format(where, tostring(entry[1].x), tostring(entry[1].y), x, y))
+                SimTest.expect(piece ~= nil, where .. " has a sprite")
+                ---@cast piece Piece
+                SimTest.expectEq(piece.pieceChar, want, where .. " piece")
+                local x, y = grid:pieceXY(row, col)
+                SimTest.expect(piece.x == x and piece.y == y,
+                    ("%s sprite at %s,%s, square is at %s,%s"):format(where, tostring(piece.x), tostring(piece.y), x, y))
             end
         end
     end
@@ -331,6 +330,11 @@ SimTest.add("app: smart cursor jumps between movable pieces and targets", functi
     SimTest.expectEq(vm.boardGrid:getCursorSquare(), "h3", "right: the other target")
     vm.boardGrid:moveCursor(0, 1)
     SimTest.expectEq(vm.boardGrid:getCursorSquare(), "h3", "no target further right")
+    -- the cursor sprite really gets there (it slides)
+    SimTest.waitFrames(6)
+    local wantX, wantY = vm.boardGrid:cursorXY(vm.boardGrid:squareNameToScreen("h3"))
+    local x, y = vm.boardGrid:cursorSpritePosition()
+    SimTest.expect(x == wantX and y == wantY, ("cursor drawn at %s,%s, h3 is at %d,%d"):format(x, y, wantX, wantY))
     press("B")
     SimTest.expectEq(vm.boardGrid:getSelected(), nil, "B puts the knight down")
     SimTest.expectEq(vm.history:length(), 0, "nothing moved")
@@ -473,4 +477,57 @@ SimTest.add("app: the new game dialog offers the computer or two players", funct
     waitForGameReady()
     SimTest.expect(not vm.twoPlayer and not vm.isUserWhite, "playing the computer as black")
     SimTest.expect(not sideDialog:isShowing(), "side dialog closed")
+end)
+
+-- is this sprite still on screen?
+local function isShown(sprite)
+    for _, s in ipairs(playdate.graphics.sprite.getAllSprites()) do
+        if s == sprite then return true end
+    end
+    return false
+end
+
+SimTest.add("app: castling slides the rook as well as the king", function()
+    startAppGame(true)
+    vm:loadPosition("4k3/8/8/8/8/8/8/4K2R w K - 0 1")
+    SimTest.waitFrames(2)
+    userMove("e1", "g1")
+    local grid = vm.boardGrid
+    local king = grid:pieceSpriteAt(grid:squareNameToScreen("g1"))
+    local rook = grid:pieceSpriteAt(grid:squareNameToScreen("f1"))
+    SimTest.expect(king ~= nil and rook ~= nil, "king and rook sprites")
+    ---@cast king Piece
+    ---@cast rook Piece
+    local rookX = grid:pieceXY(grid:squareNameToScreen("f1"))
+    SimTest.expect(rook.x > rookX, ("rook starts from h1's side (x %s, f1 is at %d)"):format(rook.x, rookX))
+    SimTest.expect(grid:isAnimating(), "pieces sliding")
+    SimTest.waitUntil(function() return not grid:isAnimating() end, 2, "slides to finish")
+    SimTest.expectEq(rook.x, rookX, "rook lands on f1")
+    expectSpritesMatchBoard("after castling")
+end)
+
+SimTest.add("app: a captured piece stays until the piece taking it lands", function()
+    startAppGame(true)
+    vm:loadPosition("4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 1")
+    SimTest.waitFrames(2)
+    local grid = vm.boardGrid
+    local victim = grid:pieceSpriteAt(grid:squareNameToScreen("d5"))
+    SimTest.expect(victim ~= nil and victim.pieceChar == "p", "black pawn on d5")
+    userMove("e4", "d5")
+    SimTest.expect(isShown(victim), "the captured pawn is still drawn while the capture slides")
+    SimTest.waitUntil(function() return not grid:isAnimating() end, 2, "slide to finish")
+    SimTest.expect(not isShown(victim), "and gone once it lands")
+    waitForComputerReply()
+    expectSpritesMatchBoard("after the capture")
+end)
+
+SimTest.add("app: a quick d-pad tap moves the cursor even if released at once", function()
+    startAppGame(true)
+    vm.boardGrid:setCursorSquare("e2")
+    -- pressed and released before the game sees the button held
+    vm.boardGrid.boardGridInputHandler.rightButtonDown()
+    vm.boardGrid.boardGridInputHandler.rightButtonUp()
+    SimTest.expectEq(vm.boardGrid:getCursorSquare(), "f2", "moved on the press")
+    SimTest.waitFrames(15)
+    SimTest.expectEq(vm.boardGrid:getCursorSquare(), "f2", "and only once")
 end)

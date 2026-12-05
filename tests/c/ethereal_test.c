@@ -40,6 +40,25 @@ int main(void) {
     for (size_t i = 0; i < sizeof(perfts) / sizeof(perfts[0]); i++)
         expectU64(ethereal_perft(perfts[i].fen, perfts[i].depth), perfts[i].nodes, perfts[i].name);
 
+    // legal moves, as the Lua game sees them (one queen promotion each)
+    {
+        char out[2048];
+        const char *start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+        expectU64((uint64_t) ethereal_legal_moves(start, "", out, sizeof(out)), 20, "legal moves at the start");
+        expectU64((uint64_t) ethereal_legal_moves(start, "e2e4 e7e5 g1f3", out, sizeof(out)), 29, "after 1.e4 e5 2.Nf3");
+        expectU64((uint64_t) ethereal_legal_moves(start, "e2e4 e7e9", out, sizeof(out)), (uint64_t) -1, "illegal move in the list");
+        expectU64((uint64_t) ethereal_legal_moves(start, "", out, 10), (uint64_t) -1, "output too small");
+        // fool's mate: no moves
+        expectU64((uint64_t) ethereal_legal_moves(start, "f2f3 e7e5 g2g4 d8h4", out, sizeof(out)), 0, "mated");
+        expectStr(out, "", "mated: empty list");
+        // castling both ways, in e1g1/e1c1 form
+        ethereal_legal_moves("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1", "", out, sizeof(out));
+        expectU64(strstr(out, "e1g1") != NULL && strstr(out, "e1c1") != NULL, 1, "castling as e1g1, e1c1");
+        // a promotion is listed once, as a queen
+        ethereal_legal_moves("8/P7/8/8/8/8/8/k6K w - - 0 1", "", out, sizeof(out));
+        expectU64(strstr(out, "a7a8q") != NULL && strstr(out, "a7a8n") == NULL, 1, "promotion as a queen only");
+    }
+
     // the port must search exactly like the original Ethereal 12.75: same
     // best move and node count (tests/tools/ethereal_reference.sh)
     EtherealResult r;

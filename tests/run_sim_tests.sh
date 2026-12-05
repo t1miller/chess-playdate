@@ -40,7 +40,9 @@ OUT_DIR=$(cd "$OUT_DIR" && pwd)
 cp -R "${SIM_TEST_SRC:-src}" "$WORK/src"
 cp "${SIM_TEST_MAIN:-tests/sim/main.lua}" "$WORK/src/main.lua"
 mkdir -p "$WORK/src/simtests"
-for f in tests/sim/*.lua; do
+# the tests, plus any next to another entry point (e.g. tests/perf/)
+MAIN_DIR=$(dirname "${SIM_TEST_MAIN:-tests/sim/main.lua}")
+for f in tests/sim/*.lua "$MAIN_DIR"/*.lua; do
     case "$(basename "$f")" in *main.lua) ;; *) cp "$f" "$WORK/src/simtests/" ;; esac
 done
 # reference data: tests/fixtures/x.lua returns a table; on the Playdate it

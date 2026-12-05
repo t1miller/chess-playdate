@@ -34,6 +34,8 @@ local canKillKing = NF.canKillKing
 ---@field halfmoveClock integer
 ---@field fullmoveNumber integer
 ---@field key string repetition key
+---@field legal Uci[]? this position's legal moves, once worked out
+---@field legalFrom table<SquareName, SquareName[]>? legal targets by from-square
 
 ---@class SavedNumbfishGame
 ---@field startFen string
@@ -188,31 +190,84 @@ function Game:isInCheck()
     return inCheck(self:position())
 end
 
--- legal moves in coordinate notation; promotions are listed once, as a
--- queen ("a7a8q"); play() also accepts "a7a8r", "a7a8b" and "a7a8n"
+-- An optional faster source of legal moves (the C engine, see
+-- ChessGame): fn(startFen, "e2e4 e7e5 ...") -> "g1f3 b1c3 ..." or nil.
+-- Must give the same moves as the Lua generator below, which is used when
+-- it isn't set (desktop tests) or returns nil.
+---@type (fun(fen: string, moves: string): string?)?
+NF.fastLegalMoves = nil
+
+-- the legal moves of the current position, worked out once per position
+-- (the list is cached on the state, so callers mustn't change it)
+---@param self NumbfishGame
 ---@return Uci[]
-function Game:legalMoves()
-    local pos = self:position()
+local function currentLegalMoves(self)
+    local s = self.states[#self.states]
+    if s.legal then
+        return s.legal
+    end
     local result = {}
-    for _, m in ipairs(pos:genMoves()) do
-        if legalResult(pos, m) then
-            result[#result + 1] = NF.moveToUci(pos, m)
+    local fast = NF.fastLegalMoves and NF.fastLegalMoves(self.startFen, table.concat(self.moves, " "))
+    if fast then
+        for uci in fast:gmatch("%S+") do
+            result[#result + 1] = uci
+        end
+    else
+        local pos = s.pos
+        for _, m in ipairs(pos:genMoves()) do
+            if legalResult(pos, m) then
+                result[#result + 1] = NF.moveToUci(pos, m)
+            end
         end
     end
+    s.legal = result
     return result
+end
+
+-- legal moves in coordinate notation; promotions are listed once, as a
+-- queen ("a7a8q"); play() also accepts "a7a8r", "a7a8b" and "a7a8n".
+-- A new list each call (the cached one stays as it is).
+---@return Uci[]
+function Game:legalMoves()
+    local list = currentLegalMoves(self)
+    return table.move(list, 1, #list, 1, {})
 end
 
 -- legal destination squares ("e4") for the piece on a square ("e2")
 ---@param fromSquare SquareName
 ---@return SquareName[]
 function Game:legalTargets(fromSquare)
-    local targets = {}
-    for _, uci in ipairs(self:legalMoves()) do
-        if sub(uci, 1, 2) == fromSquare then
+    local s = self.states[#self.states]
+    if s.legalFrom == nil then
+        local byFrom = {}
+        for _, uci in ipairs(currentLegalMoves(self)) do
+            local from = sub(uci, 1, 2)
+            local targets = byFrom[from]
+            if targets == nil then
+                targets = {}
+                byFrom[from] = targets
+            end
             targets[#targets + 1] = sub(uci, 3, 4)
         end
+        s.legalFrom = byFrom
     end
-    return targets
+    local targets = s.legalFrom[fromSquare]
+    return targets and table.move(targets, 1, #targets, 1, {}) or {}
+end
+
+-- squares of the side to move's pieces that have a legal move, in the
+-- order their first move is generated
+---@return SquareName[]
+function Game:movablePieces()
+    local seen, squares = {}, {}
+    for _, uci in ipairs(currentLegalMoves(self)) do
+        local from = sub(uci, 1, 2)
+        if not seen[from] then
+            seen[from] = true
+            squares[#squares + 1] = from
+        end
+    end
+    return squares
 end
 
 -- the engine move matching a coordinate-notation move, if pseudo-legal

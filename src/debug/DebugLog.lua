@@ -2,14 +2,22 @@
 -- panel and saved to the datastore as debuglog.json, so they can be read
 -- back from a device after something goes wrong (pdutil datadisk, then
 -- Data/<bundleID>/debuglog.json).
+--
+-- Writing to flash takes a while on a Playdate, so the file is written at
+-- most once a second (and by DebugLog.flush when the game closes or the
+-- device sleeps), not on every event.
 
 ---@class DebugLog
 ---@field lines string[]
 ---@field maxLines integer
+---@field flushPending boolean a write is scheduled
 DebugLog = {
     lines = {},
     maxLines = 60,
+    flushPending = false,
 }
+
+local FLUSH_DELAY_MS <const> = 1000
 
 local function timestamp()
     local t = playdate.getTime()
@@ -28,8 +36,17 @@ function DebugLog.add(fmt, ...)
         table.remove(DebugLog.lines, 1)
     end
     print("debug: " .. text)
-    -- a few writes per move, always from the game's own stack (never from
-    -- the engine task, where file access can fail on the device)
+    if not DebugLog.flushPending then
+        DebugLog.flushPending = true
+        -- timers run on the game's own stack, never on the engine task's,
+        -- where file access can fail on the device
+        playdate.timer.performAfterDelay(FLUSH_DELAY_MS, DebugLog.flush)
+    end
+end
+
+-- write the log to debuglog.json now
+function DebugLog.flush()
+    DebugLog.flushPending = false
     playdate.datastore.write({ lines = DebugLog.lines }, "debuglog", true)
 end
 

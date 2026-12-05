@@ -162,6 +162,21 @@ static int lua_perftHere(lua_State *L) {
     return 1;
 }
 
+// ethereal.legalMoves(fen, moves) -> "e2e4 g1f3 ..." ("" if there are
+// none), or nil if a move in the list isn't legal. One string rather than
+// a table: the SDK's Lua C API can't build tables; Lua splits it.
+static int lua_legalMoves(lua_State *L) {
+    (void) L;
+    static char out[256 * 6];
+    const char *moves = pd->lua->getArgString(2);
+    int count = ethereal_legal_moves(pd->lua->getArgString(1), moves ? moves : "", out, sizeof(out));
+    if (count < 0)
+        pd->lua->pushNil();
+    else
+        pd->lua->pushString(out);
+    return 1;
+}
+
 static int lua_perft(lua_State *L) {
     (void) L;
     pd->lua->pushInt((int) ethereal_perft(pd->lua->getArgString(1), pd->lua->getArgInt(2)));
@@ -184,6 +199,7 @@ int eventHandler(PlaydateAPI *playdate, PDSystemEvent event, uint32_t arg) {
             { lua_stepSearch, "ethereal.stepSearch" },
             { lua_cancelSearch, "ethereal.cancelSearch" },
             { lua_perft, "ethereal.perft" },
+            { lua_legalMoves, "ethereal.legalMoves" },
             { lua_benchStack, "ethereal.benchStack" },
             { lua_benchMemory, "ethereal.benchMemory" },
             { lua_perftHere, "ethereal.perftHere" },

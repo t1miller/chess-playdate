@@ -74,3 +74,11 @@ function ethereal.benchMemory(kilobytes, reads) end
 ---@param depth integer
 ---@return integer
 function ethereal.perftHere(fen, depth) end
+
+---The legal moves after playing `moves` from `fen`, space-separated
+---("e2e4 g1f3"; "" if there are none). Promotions are listed once, as a
+---queen. nil if a move in the list isn't legal. Needs ethereal.init.
+---@param fen string
+---@param moves string
+---@return string?
+function ethereal.legalMoves(fen, moves) end

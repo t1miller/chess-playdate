@@ -1,79 +1,76 @@
 import "CoreLibs/object"
 import "CoreLibs/sprites"
 import "CoreLibs/graphics"
-import 'CoreLibs/animator'
+import "CoreLibs/animator"
+import "CoreLibs/easing"
 
 import 'helper/ImageCache'
 
-local geo = playdate.geometry
-local gfx<const> = playdate.graphics
-local Animator <const> = gfx.animator
+local gfx <const> = playdate.graphics
+local geo <const> = playdate.geometry
 
-local DEBUG <const> = false
-
----A chess piece sprite that can slide from one square to another.
----@class Piece
----@field pieceChar string
----@field imageCache ImageCache
+---A chess piece sprite that can slide from one square to another. Its
+---update() only runs while it slides.
+---@class Piece : _Sprite
+---@field pieceChar string e.g. "K", "p"
 ---@field animator _Animator?
----@field animationDoneCallback fun()?
----@field animationDoneCount integer
+---@field toX number
+---@field toY number
+---@field onLanded fun()?
 
 class('Piece').extends(gfx.sprite)
 
----@param x integer?
----@param y integer?
----@param z integer?
 ---@param pieceChar string
-function Piece:init(x, y, z, pieceChar)
+---@param z integer
+function Piece:init(pieceChar, z)
     Piece.super.init(self)
-
-    self.x = x or 0
-    self.y = y or 0
-    self.z = z or 0
     self.pieceChar = pieceChar
-    self.imageCache = ImageCache()
-    
-    local pieceImage = self.imageCache:getPieceImage(self.pieceChar)
-    if pieceImage then
-        self:setImage(pieceImage)
-        self:setCenter(0,0)
-        self:setZIndex(self.z)
-        self:add()
-    end
+    self:setImage(assert(ImageCache.pieceImage(pieceChar), "no image for piece " .. pieceChar))
+    self:setCenter(0, 0)
+    self:setZIndex(z)
+    self:setUpdatesEnabled(false)
+    self:add()
 end
 
-function Piece:update()
-
-    if self.animator then
-        -- animation ended() is called to early in the 
-        -- SDK, the animation is done 2 frames after SDK says done
-        if self.animator:ended() then
-            self.animationDoneCount += 1
-        end
-
-        if self.animationDoneCount > 2 then
-            if self.animationDoneCallback then
-                self.animationDoneCallback()
-                self.animationDoneCallback = nil
-                printDebug("Piece: called animation done callback: ", DEBUG)
-            end
-            self:setUpdatesEnabled(false)
-        end
-    end
-
-end
-
+-- slide from one place to another over `ms`; onLanded runs when it gets
+-- there (or when land() cuts the slide short)
 ---@param fromX number
 ---@param fromY number
 ---@param toX number
 ---@param toY number
----@param animationDoneCallback fun()?
-function Piece:animate(fromX, fromY, toX, toY, animationDoneCallback)
-    local line = geo.lineSegment.new(fromX, fromY, toX, toY)
-    self.animator = Animator.new(200, line, playdate.easingFunctions.linear, 0)
-    self.animationDoneCallback = animationDoneCallback
-    self.animationDoneCount = 0
-    self:setAnimator(self.animator)
-    printDebug("Piece: animating piece: "..self.pieceChar.." fronX:"..fromX.." fromY:"..fromY.." toX:"..toX.." toY:"..toY, DEBUG)
+---@param ms integer
+---@param onLanded fun()?
+function Piece:slide(fromX, fromY, toX, toY, ms, onLanded)
+    self.toX, self.toY = toX, toY
+    self.onLanded = onLanded
+    self:moveTo(fromX, fromY)
+    self.animator = gfx.animator.new(ms, geo.point.new(fromX, fromY), geo.point.new(toX, toY),
+        playdate.easingFunctions.outCubic)
+    self:setUpdatesEnabled(true)
+end
+
+function Piece:update()
+    local animator = self.animator
+    if animator == nil then
+        return
+    end
+    if animator:ended() then
+        self:land()
+    else
+        local p = animator:currentValue()
+        self:moveTo(p.x, p.y)
+    end
+end
+
+-- finish the slide now: onto the square, and tell whoever is waiting
+function Piece:land()
+    if self.animator == nil then
+        return
+    end
+    self.animator = nil
+    self:setUpdatesEnabled(false)
+    self:moveTo(self.toX, self.toY)
+    local onLanded = self.onLanded
+    self.onLanded = nil
+    if onLanded then onLanded() end
 end

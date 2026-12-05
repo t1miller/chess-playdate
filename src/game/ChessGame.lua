@@ -152,6 +152,10 @@ function ChessGame:init()
     self.maxDepth = 4
     self.twoPlayer = false
     ethereal.init(HASH_MEGABYTES)
+    -- legal moves from C: ~100x faster than the Lua generator, which on a
+    -- Playdate made every d-pad and A press lag (same moves; see the
+    -- "legal moves from C match the Lua rules" test)
+    NF.fastLegalMoves = ethereal.legalMoves
     self:resetState(NF.Game.new())
 end
 
@@ -345,15 +349,7 @@ function ChessGame:movablePieces()
     if self:isThinking() or self:isComputersTurn() or self:isGameOver() then
         return {}
     end
-    local seen, squares = {}, {}
-    for _, uci in ipairs(self.game:legalMoves()) do
-        local from = uci:sub(1, 2)
-        if not seen[from] then
-            seen[from] = true
-            squares[#squares + 1] = from
-        end
-    end
-    return squares
+    return self.game:movablePieces()
 end
 
 -- true while the computer's move or a hint is being worked out

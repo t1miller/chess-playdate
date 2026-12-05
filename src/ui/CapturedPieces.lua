@@ -67,7 +67,14 @@ end
 
 ---@param isUserWhite boolean
 function CapturedPieces:changeColor(isUserWhite)
+	if isUserWhite == self.isUserWhite then return end
 	self.isUserWhite = isUserWhite
+	-- each side's captures and score swap ends
+	self:clearPieceSprites()
+	self:drawPieces()
+	self.prevBlackScore = -1
+	self.prevWhiteScore = -1
+	self:drawScores()
 end
 
 ---@param missingPieces PieceCounts
@@ -88,7 +95,7 @@ function CapturedPieces:createMissingSprites()
 		-- keep creating sprite for piece until it matches missing count
 		local spriteCount = #self.pieceSprites[missingPiece]
 		while spriteCount < missingPieceCount do
-			table.insert(self.pieceSprites[missingPiece],  Piece(0,0,0,missingPiece))
+			table.insert(self.pieceSprites[missingPiece], Piece(missingPiece, 0))
 			spriteCount += 1
 		end
 	end

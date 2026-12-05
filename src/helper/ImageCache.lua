@@ -1,51 +1,42 @@
-
 import "CoreLibs/graphics"
 
+-- ImageCache: the piece images, loaded once and shared by every sprite
+-- that shows them (board and captured pieces).
+
 local gfx <const> = playdate.graphics
-local DEBUG <const> = false
-local PIECE_IMG_PATHS <const> = {
-	[" "] = "",
-	["."] = "",
-	["p"] = "images/pawn1",
-	["P"] = "images/pawn",
-	["b"] = "images/bishop1",
-	["B"] = "images/bishop",
-	["n"] = "images/knight1",
-	["N"] = "images/knight",
-	["r"] = "images/rook1",
-	["R"] = "images/rook",
-	["k"] = "images/king1",
-	["K"] = "images/king",
-	["q"] = "images/queen1",
-	["Q"] = "images/queen"
+
+local PIECE_IMAGE_PATHS <const> = {
+	p = "images/pawn1",
+	P = "images/pawn",
+	b = "images/bishop1",
+	B = "images/bishop",
+	n = "images/knight1",
+	N = "images/knight",
+	r = "images/rook1",
+	R = "images/rook",
+	k = "images/king1",
+	K = "images/king",
+	q = "images/queen1",
+	Q = "images/queen",
 }
 
-local cachedImages = {}
+---@type table<string, _Image>
+local images = {}
 
-class('ImageCache').extends(gfx.sprite)
+ImageCache = {}
 
-function ImageCache:init()
-	ImageCache.super.init(self)
-end
-
----@param piece string a piece character
+-- the image for a piece character ("K", "p", ...), or nil for anything else
+---@param piece string
 ---@return _Image?
-function ImageCache:getPieceImage(piece)
-    local pieceImagePath = PIECE_IMG_PATHS[piece]
-    if pieceImagePath ~= nil then
-        return cachedImages[pieceImagePath]
-    end
-    printDebug("ImageCache: piece does not exist", DEBUG)
-    return nil
-end
-
-local function cacheImages()
-	printDebug("ImageCache: caching", DEBUG)
-	for _, pieceImagePath in pairs(PIECE_IMG_PATHS) do
-		local pieceImage = gfx.image.new(pieceImagePath)
-		cachedImages[pieceImagePath] = pieceImage
+function ImageCache.pieceImage(piece)
+	local image = images[piece]
+	if image == nil then
+		local path = PIECE_IMAGE_PATHS[piece]
+		if path == nil then
+			return nil
+		end
+		image = assert(gfx.image.new(path), "missing " .. path)
+		images[piece] = image
 	end
-	printDebug("ImageCache: done caching", DEBUG)
+	return image
 end
-
-cacheImages()

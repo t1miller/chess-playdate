@@ -51,5 +51,14 @@ void ethereal_search_cancel(void);
 // 1 while a search started with ethereal_search_start is unfinished.
 int ethereal_search_active(void);
 
+// The legal moves in the position reached by playing `moves` from `fen`,
+// written to `out` as space-separated coordinate notation ("e2e4 g1f3").
+// Promotions are listed once, as a queen ("a7a8q"), like the Lua rules
+// (src/engine/numbfish/NumbfishGame.lua). Runs on the caller's stack (a
+// few hundred bytes; the board is static), so it can be used while a
+// search is paused. Returns the number of moves, or -1 if `moves` has an
+// illegal move or `out` (outSize bytes) is too small.
+int ethereal_legal_moves(const char *fen, const char *moves, char *out, int outSize);
+
 // Number of legal move sequences of the given depth (for testing).
 uint64_t ethereal_perft(const char *fen, int depth);

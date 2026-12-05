@@ -12,6 +12,7 @@ local TEXT_Z <const> = 105
 ---@field x integer
 ---@field y integer
 ---@field percent number
+---@field percentString string? the text shown, e.g. "42%"
 ---@field font _Font
 ---@field textSpritePercent _Sprite
 ---@field textSpriteLoading _Sprite
@@ -87,6 +88,11 @@ end
 function ProgressBar:updateProgress(percent)
     self.percent = iif(percent <= 100, percent, 100)
     local percentString = string.format("%.0f", self.percent).."%"
+    -- called every frame while the computer thinks; redraw only on change
+    if percentString == self.percentString then
+        return
+    end
+    self.percentString = percentString
     local width, _ = self.font:getTextWidth(percentString)
     local textImage = gfx.imageWithText(percentString, 130, 25, nil, nil, nil, kTextAlignment.left, self.font)
     self.textSpritePercent:setImage(textImage)
