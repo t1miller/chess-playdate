@@ -14,6 +14,8 @@
 # SIM_TEST_SRC=<dir> tests a different source folder instead of src/
 # (e.g. a scratch copy with a deliberate bug, to check a test catches it).
 # SIM_TEST_MAIN=<file> uses another entry point instead of tests/sim/main.lua.
+# SIM_TEST_BUNDLE_ID=<id> uses another bundle ID (and so another data
+# folder), so runs from two checkouts at once don't share results.
 #
 # SIM_TEST_DEVICE=1 runs the tests on a connected, unlocked Playdate
 # instead: the build gets the device engine too, is copied to the device
@@ -27,7 +29,7 @@ REPO=$(pwd)
 SDK=${PLAYDATE_SDK_PATH:-$HOME/Developer/PlaydateSDK}
 PDC="$SDK/bin/pdc"
 SIM="$SDK/bin/Playdate Simulator.app/Contents/MacOS/Playdate Simulator"
-BUNDLE_ID="com.trent.chess.simtest"
+BUNDLE_ID=${SIM_TEST_BUNDLE_ID:-com.trent.chess.simtest}
 DATA_DIR="$SDK/Disk/Data/$BUNDLE_ID"
 TIMEOUT_SECONDS=${SIM_TEST_TIMEOUT:-300}
 

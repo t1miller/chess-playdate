@@ -551,6 +551,43 @@ function ChessGame:loadFen(fen)
     self:resetState(NF.Game.new(fen))
 end
 
+-- Set up a puzzle: the position, with the user on the solving side and no
+-- computer turn to start. Stops anything the engine was working on.
+---@param fen string
+---@param isUserWhite boolean
+function ChessGame:startPuzzle(fen, isUserWhite)
+    if self.timer then
+        -- (the engine starts each search afresh, so dropping one is safe;
+        -- newGame does the same)
+        self.timer:remove()
+        self.timer = nil
+    end
+    self.gameLoading = false
+    self.isUserWhite = isUserWhite
+    self.twoPlayer = false
+    self:resetState(NF.Game.new(fen))
+    ethereal.newGame()
+end
+
+-- play a puzzle's move for the opponent (decided by the puzzle, not the
+-- engine); false if it isn't legal here
+---@param uci Uci
+---@return boolean played
+function ChessGame:playOpponentMove(uci)
+    if self.game:checkMove(uci) ~= NF.MOVE_CHECK.LEGAL then
+        DebugLog.add("ERROR puzzle move %s isn't legal", uci)
+        return false
+    end
+    self:playMove(uci, false)
+    return true
+end
+
+-- the last move played, as the rules wrote it ("e7e8q" for a promotion)
+---@return Uci?
+function ChessGame:getLastUci()
+    return self.game.moves[#self.game.moves]
+end
+
 -- debug positions, for testing in the simulator
 function ChessGame:setUserHasFiveQueens()
     self:loadFen("7k/QQQQQ3/2P3K1/8/8/8/8/8 w - - 0 40")
