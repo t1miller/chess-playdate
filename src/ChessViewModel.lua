@@ -7,6 +7,7 @@ import 'ui/CapturedPieces'
 import 'ui/MoveGrid'
 import 'ui/Toast'
 import 'ui/Dialog'
+import 'ui/ChoiceDialog'
 import 'ui/DebugPanel'
 import 'debug/DebugLog'
 import 'helper/Utils'
@@ -16,6 +17,8 @@ import 'helper/GameSave'
 import 'game/ChessGame'
 import 'game/GameHistory'
 import 'game/Board'
+import 'game/PuzzleBook'
+import 'PuzzleMode'
 
 
 local DEBUG <const> = false
@@ -59,9 +62,12 @@ local USER_MOVE_LANDS_MS <const> = 300
 ---@field turnWatchdog _Timer
 ---@field isGameReady boolean
 ---@field difficultyMenuItem _MenuItem?
+---@field puzzleLevelMenuItem _MenuItem? the level choice in the menu, in puzzle mode
 ---@field inputHandler table<string, function> the board's button handlers
 ---@field endGameDialog Dialog? the "Checkmate!" etc. dialog, while it's up
----@field lastDialog Dialog? the side dialog opened from the new game dialog (tests)
+---@field lastDialog Dialog|ChoiceDialog? the dialog the last menu choice opened (tests)
+---@field puzzleBook PuzzleBook the bundled puzzles and the player's progress
+---@field puzzle PuzzleMode? set while playing puzzles
 ---@field bPressed boolean B went down while the board had input
 ---@field bHeld boolean B has been held long enough to open the debug panel
 
@@ -97,6 +103,10 @@ function ChessViewModel:init()
     -- persisted game, loaded once the engine finishes initializing
     self.gameSave = GameSave()
 
+    -- puzzles (see PuzzleMode.lua); nil while playing a game
+    self.puzzleBook = PuzzleBook()
+    self.puzzle = nil
+
     -- positions and moves of the current game, and which one is shown
     self.history = GameHistory.new(nil)
 
@@ -131,7 +141,7 @@ function ChessViewModel:init()
     -- move, start its turn (and log it, since it means there's a bug)
     self.turnWatchdog = playdate.timer.keyRepeatTimerWithDelay(1000, 1000, function()
         local game = self.chessGame
-        if self.isGameReady and not self.computerStartPending and game:isComputersTurn()
+        if self.isGameReady and not self.puzzle and not self.computerStartPending and game:isComputersTurn()
             and not game:isComputerThinking() and not game:isGameOver() then
             DebugLog.add("WARNING computer's turn was stuck; starting it")
             self:getComputersMove()
@@ -165,6 +175,9 @@ function ChessViewModel:debugInfo()
         end
     end
     local info = {
+        self.puzzle and ("Puzzle: %s #%d (%s)%s"):format(self.puzzle.level, self.puzzle.index,
+            self.puzzle.session and self.puzzle.session.puzzle.id or "?",
+            self.puzzle.session and (" expects %s"):format(tostring(self.puzzle.session:expectedMove())) or "") or
         self.twoPlayer
             and ("Turn: %s (two players)"):format(game:isWhiteToMove() and "white" or "black")
             or ("Turn: %s (you play %s)%s"):format(turn, self.isUserWhite and "white" or "black", thinking),
@@ -188,6 +201,9 @@ function ChessViewModel:loadPosition(fen)
     if self.chessGame:isComputerThinking() then
         return "wait for the computer"
     end
+    if self.puzzle then
+        return "leave the puzzles first"
+    end
     self.chessGame:loadFen(fen)
     self.history:reset(self.chessGame:getBoard())
     self.boardGrid:clear()
@@ -205,6 +221,33 @@ function ChessViewModel:debugActions()
     -- positions from the user's side: white pieces if the user plays white
     local function position(whiteFen, blackFen)
         return function() return self:loadPosition(self.isUserWhite and whiteFen or blackFen) end
+    end
+    local puzzle = self.puzzle
+    if puzzle then
+        return {
+            { label = "Puzzle: play the solution's move", run = function()
+                local uci = puzzle.session and puzzle.session:expectedMove()
+                if uci == nil then return "not your move" end
+                self.boardGrid:clearSelection()
+                self:getUsersMove(uci:sub(1, 2), uci:sub(3, 4))
+                return "played " .. uci
+            end },
+            { label = "Puzzle: skip to the next one", run = function()
+                puzzle:next()
+                return ("puzzle %d"):format(puzzle.index)
+            end },
+            { label = "Puzzle: jump to the level's last one", run = function()
+                puzzle:start(puzzle.level, self.puzzleBook:count(puzzle.level))
+                return ("puzzle %d"):format(puzzle.index)
+            end },
+            { label = "Puzzle: reset progress", run = function()
+                for _, level in ipairs(PUZZLE_LEVELS) do
+                    self.puzzleBook.progress.levels[level] = { next = 1, solved = 0, clean = 0 }
+                end
+                self.puzzleBook:save()
+                return "progress reset"
+            end },
+        }
     end
     return {
         { label = "Computer: move now", run = function()
@@ -236,6 +279,10 @@ end
 ---@param isUserWhite boolean
 ---@param gameJustLaunched boolean
 function ChessViewModel:newGame(isUserWhite, gameJustLaunched)
+    -- a game ends puzzle mode
+    if self.puzzle then
+        self:exitPuzzleMode()
+    end
     -- false until the engine is initialized and any saved game is restored
     self.isGameReady = false
     -- a new game closes the last game's result, if it's still up
@@ -277,6 +324,13 @@ function ChessViewModel:newGame(isUserWhite, gameJustLaunched)
             self.history:reset(self.chessGame:getBoard())
             self:refreshViews()
 
+            if gameJustLaunched and self.puzzleBook:isActive() then
+                -- quit while doing puzzles: back to them (the saved game
+                -- stays for later)
+                self.isGameReady = true
+                self:startPuzzles(self.puzzleBook:currentLevel())
+                return
+            end
             if gameJustLaunched and self.gameSave:exists() then
                 if self:loadPrevGame() then
                     self.toast:show("Loaded previous game.", 60)
@@ -323,6 +377,10 @@ function ChessViewModel:addMoveToHistory(move, onAnimationDone)
 end
 
 function ChessViewModel:getComputersMove()
+    if self.puzzle then
+        -- the puzzle plays the opponent's moves
+        return
+    end
     DebugLog.add("getComputersMove (computer's turn: %s)", tostring(self.chessGame:isComputersTurn()))
     self.progressBar:show()
     self.chessGame:moveComputer(
@@ -355,6 +413,11 @@ function ChessViewModel:getUsersMove(from, to)
         return false
     end
     self:addMoveToHistory(self.chessGame:getUsersMove())
+
+    if self.puzzle then
+        self.puzzle:onUserMoved()
+        return true
+    end
 
     -- Once the user's piece has landed, the computer replies (or the game
     -- is over). A timer rather than the slide animation's callback: a
@@ -418,6 +481,10 @@ function ChessViewModel:pressB()
         self.boardGrid:clearSelection()
         return
     end
+    if self.puzzle then
+        self.puzzle:hint()
+        return
+    end
     self:showHint()
 end
 
@@ -451,9 +518,20 @@ function ChessViewModel:undoMove()
     -- against the computer, take back its reply and the user's move; in a
     -- two-player game, just the last move
     local count = self.twoPlayer and 1 or 2
+    if self:takeBackMoves(count) then
+        self.toast:show(count == 1 and "Undid 1 move." or "Undid 2 moves.", 50)
+    else
+        self.toast:show("Nothing to undo.",50)
+    end
+end
+
+-- take back the last `count` moves on the board and in the history,
+-- sliding the earliest one back; false if there aren't that many
+---@param count integer
+---@return boolean
+function ChessViewModel:takeBackMoves(count)
     local success = self.chessGame:undoMoves(count)
     if success then
-        self.toast:show(count == 1 and "Undid 1 move." or "Undid 2 moves.", 50)
         -- animate the earliest undone move backwards
         local usersMove = self.history:getMove(self.history:length() - count + 1)
         self.history:pop(count)
@@ -467,9 +545,8 @@ function ChessViewModel:undoMove()
         if self.twoPlayer then
             self:faceSideToMove()
         end
-    else
-        self.toast:show("Nothing to undo.",50)
     end
+    return success
 end
 
 -- returns false if the save can't be loaded (e.g. from an older version)
@@ -503,6 +580,11 @@ function ChessViewModel:saveGame()
     -- save is just the move list, so it's fine while the computer thinks:
     -- reloading resumes its turn.
     if not self.isGameReady then
+        return
+    end
+    -- puzzles save their progress as they go; the board holds a puzzle,
+    -- not the game to resume, so leave that game's save alone
+    if self.puzzle then
         return
     end
 
@@ -544,6 +626,13 @@ function ChessViewModel:setupInputHandler()
     local chessViewModelInputHandler = {
 
 		AButtonDown = function ()
+            if self.puzzle then
+                if not self.puzzle:pressA() then
+                    self:gameStateMachine()
+                end
+                return
+            end
+
             if self.chessGame:isComputerThinking() then
                 self.toast:show("Wait for computers move.",30)
                 return
@@ -617,14 +706,38 @@ function ChessViewModel:setupInputHandler()
     playdate.inputHandlers.push(chessViewModelInputHandler)
 end
 
+-- the system menu's items: for a game, difficulty / new game / undo; for
+-- puzzles, level / new game / skip. Called again when the mode changes.
 function ChessViewModel:setupMenu()
     local menu = playdate.getSystemMenu()
-    
+    menu:removeAllMenuItems()
+    self.difficultyMenuItem = nil
+    self.puzzleLevelMenuItem = nil
+
+    local puzzle = self.puzzle
+    if puzzle then
+        self.puzzleLevelMenuItem = menu:addOptionsMenuItem("Puzzles", PUZZLE_LEVELS, puzzle.level, function(value)
+            if self.puzzle and value ~= self.puzzle.level then
+                self:startPuzzles(value)
+            end
+        end)
+        menu:addMenuItem("new game", function()
+            self:showNewGameDialog()
+        end)
+        menu:addMenuItem("skip puzzle", function()
+            if self.puzzle then
+                self.puzzle:next()
+            end
+        end)
+        return
+    end
+
     self.difficultyMenuItem = menu:addOptionsMenuItem("Difficulty", { "level 1", "level 2", "level 3", "level 4", "level 5", "level 6" }, self.difficulty, function(value)
 
         local difficultyToast = Toast(200,25)
         difficultyToast:show("Difficulty: "..value.."\nComputer "..GAME_DIFFICULTY[value][3].." and\nspends up to "..GAME_DIFFICULTY[value][1].." seconds thinking.", 180)
 
+        self.difficulty = value
         self.chessGame:setDifficulty(GAME_DIFFICULTY[value])
         self.settings:set(SettingKeys.difficulty, value)
         self.settings:save()
@@ -667,23 +780,105 @@ function ChessViewModel:showEndGameDialog(status)
     endGameDialog:show()
 end
 
--- new game: against the computer (then pick a side) or two players
----@return Dialog
+-- new game: against the computer (then pick a side), two players, or
+-- puzzles (then pick a level). While doing puzzles, the game they left
+-- can be picked up again.
+---@return ChoiceDialog
 function ChessViewModel:showNewGameDialog()
-    local dialog = Dialog(200, 120, nil, 130, "New Game", nil, "Ⓐ vs Computer\nⒷ Two Players")
-    dialog:setOffsets(nil, nil, 15, 45, 60, 70)
-    dialog:setButtonCallbacks(
-        function ()
-            dialog:dismiss()
+    local choices = {
+        { label = "vs Computer", run = function()
             self.lastDialog = self:showChooseColorDialog()
-        end,
-        function ()
-            dialog:dismiss()
+        end },
+        { label = "Two Players", run = function()
             self:startTwoPlayerGame()
-        end
-    )
+        end },
+        { label = "Puzzles", run = function()
+            self.lastDialog = self:showPuzzleLevelDialog()
+        end },
+    }
+    if self.puzzle and self.gameSave:exists() then
+        table.insert(choices, 1, { label = "Back to Your Game", run = function()
+            self:leavePuzzles()
+        end })
+    end
+    local dialog = ChoiceDialog("New Game", choices)
     dialog:show()
     return dialog
+end
+
+-- easy, medium or hard, with how far the player has got in each
+---@return ChoiceDialog
+function ChessViewModel:showPuzzleLevelDialog()
+    local choices = {}
+    local current = 1
+    for i, level in ipairs(PUZZLE_LEVELS) do
+        local count = self.puzzleBook:count(level)
+        choices[i] = {
+            label = PUZZLE_LEVEL_NAMES[level],
+            detail = ("%d/%d"):format(self.puzzleBook:nextIndex(level) - 1, count),
+            run = function() self:startPuzzles(level) end,
+        }
+        if level == self.puzzleBook:currentLevel() then
+            current = i
+        end
+    end
+    local dialog = ChoiceDialog("Puzzles", choices, function()
+        self.lastDialog = self:showNewGameDialog()
+    end)
+    dialog.selected = current
+    dialog:show()
+    return dialog
+end
+
+-- start (or switch to) a puzzle level, at its next puzzle
+---@param level PuzzleLevel
+function ChessViewModel:startPuzzles(level)
+    if not self.isGameReady then
+        self.toast:show("Wait for game to load.", 30)
+        return
+    end
+    if self.endGameDialog and self.endGameDialog:isShowing() then
+        self.endGameDialog:dismiss()
+    end
+    self.endGameDialog = nil
+    if not self.puzzle then
+        -- keep the game in progress, to come back to
+        self:saveGame()
+        self.puzzle = PuzzleMode(self, self.puzzleBook)
+        self.twoPlayer = false
+        self:setupMenu()
+    end
+    self.boardGrid:clearSelection()
+    self.puzzle:start(level)
+    if self.puzzleLevelMenuItem then
+        self.puzzleLevelMenuItem:setValue(self.puzzle.level)
+    end
+end
+
+-- puzzle mode ends (a game is about to start)
+function ChessViewModel:exitPuzzleMode()
+    local puzzle = self.puzzle
+    if puzzle == nil then return end
+    puzzle:exit()
+    self.puzzle = nil
+    self.twoPlayer = self.settings:get(SettingKeys.twoPlayer) == true
+    self.boardGrid:clearSelection()
+    self:setupMenu()
+end
+
+-- back from the puzzles to the saved game (a new game if there isn't one)
+function ChessViewModel:leavePuzzles()
+    self:exitPuzzleMode()
+    -- the side comes from the save itself (the settings only say how the
+    -- last game was started from the menu)
+    local saved = self.gameSave:get(GAME_SAVE_KEYS.ChessGame)
+    local isUserWhite = self.twoPlayer or self.settings:get(SettingKeys.isUserWhite) ~= false
+    if type(saved) == "table" and type(saved.isUserWhite) == "boolean" and not saved.twoPlayer then
+        isUserWhite = saved.isUserWhite
+    elseif type(saved) == "table" and saved.twoPlayer then
+        isUserWhite = true
+    end
+    self:newGame(isUserWhite, true)
 end
 
 function ChessViewModel:startTwoPlayerGame()
