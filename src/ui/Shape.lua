@@ -2,7 +2,7 @@ import "CoreLibs/object"
 import "CoreLibs/sprites"
 import "CoreLibs/graphics"
 
-import 'helper/utils'
+import 'helper/Utils'
 
 local gfx<const> = playdate.graphics
 local DEBUG <const> = false
@@ -26,6 +26,7 @@ function Shape:init(x, y, z, width, height, shapeType, color, alpha, dither)
     self.color = color or gfx.kColorClear
     self.alpha = alpha or .5
     self.dither = dither or gfx.image.kDitherTypeNone
+    self.borderThickness = 1
 
     self:setSize(width, height)
     self:setCenter(0,0)

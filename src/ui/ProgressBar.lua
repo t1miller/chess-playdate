@@ -59,7 +59,6 @@ function ProgressBar:hide()
     self.backgroundSprite:remove()
     self.borderSprite:remove()
     self.textSpriteLoading:remove()
-    self.textSpritePercent:remove()
     printDebug("ProgressBar: hide()", DEBUG)
 end
 
