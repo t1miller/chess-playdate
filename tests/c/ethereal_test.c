@@ -51,7 +51,7 @@ int main(void) {
         char *move = strtok(NULL, "|"), *nodes = strtok(NULL, "|\n");
         if (!fen || !depth || !move || !nodes) continue;
         ethereal_new_game();
-        ethereal_best_move(fen, 0, atoi(depth), &r);
+        ethereal_best_move(fen, NULL, 0, atoi(depth), &r);
         char name[600];
         snprintf(name, sizeof(name), "reference %s move", fen);
         expectStr(r.move, move, name);
@@ -75,7 +75,7 @@ int main(void) {
     for (size_t i = 0; i < sizeof(tactics) / sizeof(tactics[0]); i++) {
         ethereal_new_game();
         checks++;
-        if (ethereal_best_move(tactics[i].fen, 0, 6, &r) != 0) {
+        if (ethereal_best_move(tactics[i].fen, NULL, 0, 6, &r) != 0) {
             failures++;
             printf("FAIL %s: search failed\n", tactics[i].name);
             continue;
@@ -85,14 +85,28 @@ int main(void) {
 
     // no legal moves: checkmated or stalemated
     checks++;
-    if (ethereal_best_move("7k/6Q1/6K1/8/8/8/8/8 b - - 0 1", 0, 3, &r) != -1) {
+    if (ethereal_best_move("7k/6Q1/6K1/8/8/8/8/8 b - - 0 1", NULL, 0, 3, &r) != -1) {
         failures++;
         printf("FAIL mated side has no move\n");
     }
 
+    // a move list gives the same result as the FEN it leads to
+    EtherealResult viaMoves;
+    ethereal_new_game();
+    ethereal_best_move("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", "e2e4 e7e5 g1f3", 0, 8, &viaMoves);
+    ethereal_new_game();
+    ethereal_best_move("rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2", NULL, 0, 8, &r);
+    expectStr(viaMoves.move, r.move, "moves vs FEN: best move");
+    expectU64(viaMoves.nodes, r.nodes, "moves vs FEN: nodes");
+    checks++;
+    if (ethereal_best_move("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", "e2e5", 0, 3, &r) != -1) {
+        failures++;
+        printf("FAIL illegal move in the list accepted\n");
+    }
+
     // time limit is respected
     ethereal_new_game();
-    ethereal_best_move("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1", 300, 0, &r);
+    ethereal_best_move("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1", "", 300, 0, &r);
     checks++;
     if (r.elapsedMs > 400) {
         failures++;

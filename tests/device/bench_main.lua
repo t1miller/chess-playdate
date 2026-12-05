@@ -26,7 +26,7 @@ end
 
 local function runEthereal(label, fen, ms)
     ethereal.newGame()
-    local move, depth, score, nodes, elapsed = ethereal.bestMove(fen, ms, 0)
+    local move, depth, score, nodes, elapsed = ethereal.bestMove(fen, "", ms, 0)
     -- divide first: nodes * 1000 overflows 32-bit Lua integers
     local nps = math.floor(nodes / math.max(elapsed, 1) * 1000)
     results[#results + 1] = { engine = "ethereal", label = label, ms = elapsed, depth = depth, nodes = nodes, nps = nps }

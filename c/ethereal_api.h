@@ -21,11 +21,14 @@ void ethereal_init(int hashMegabytes);
 // Forget everything learned in previous searches (new game).
 void ethereal_new_game(void);
 
-// Search a position (FEN) for its best move. Stops after timeLimitMs
+// Search for the best move in the position reached by playing `moves`
+// (space-separated coordinate notation, e.g. "e2e4 e7e5"; NULL or "" for
+// none) from `fen`. Passing the game's moves rather than just its current
+// FEN lets the engine see repetitions. Stops after timeLimitMs
 // milliseconds or at depthLimit, whichever comes first (0 = no limit, but
-// at least one of them must be set). Returns 0 on success, -1 if the side
-// to move has no legal moves or no limit was given.
-int ethereal_best_move(const char *fen, int timeLimitMs, int depthLimit, EtherealResult *result);
+// at least one must be set). Returns 0 on success, -1 if the side to move
+// has no legal moves, no limit was given, or a move isn't legal.
+int ethereal_best_move(const char *fen, const char *moves, int timeLimitMs, int depthLimit, EtherealResult *result);
 
 // Number of legal move sequences of the given depth (for testing).
 uint64_t ethereal_perft(const char *fen, int depth);

@@ -1,4 +1,5 @@
--- Engine-level tests: drive the real Jester engine through ChessGame.
+-- ChessGame tests: the rules (NumbfishGame) and the Ethereal engine (C)
+-- driven through ChessGame, as the app uses them.
 
 import "game/ChessGame"
 import "game/Board"
@@ -103,7 +104,7 @@ end)
 
 SimTest.add("engine: SetFen places pieces on the right squares", function()
     startNewGame(true)
-    JesterEngine.setFen("4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 40")
+    game:loadFen("4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 40")
     SimTest.expectEq(game:getBoard(),
         "....k...\n........\n........\n...p....\n....P...\n........\n........\n....K...\n", "board")
 end)
@@ -112,7 +113,7 @@ SimTest.add("engine: capture is flagged and counted", function()
     startNewGame(true)
     -- the computer's replies vary, so start from a position where white
     -- can capture right away
-    JesterEngine.setFen("4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 40")
+    game:loadFen("4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 40")
     SimTest.expect(game:moveUser("e4", "d5"), "exd5 accepted")
     local last = game:getLastMove()
     SimTest.expect(last ~= nil and last.captured, "capture flagged")
@@ -144,7 +145,56 @@ end)
 SimTest.add("engine: move into check is rejected and flagged", function()
     startNewGame(true)
     -- white king e1, black rook a2 controls the 2nd rank
-    JesterEngine.setFen("4k3/8/8/8/8/8/r7/4K3 w - - 0 40")
+    game:loadFen("4k3/8/8/8/8/8/r7/4K3 w - - 0 40")
     SimTest.expect(not game:moveUser("e1", "e2"), "Ke2 rejected")
     SimTest.expect(game:wasIllegalMoveIntoCheck(), "flagged as moving into check")
+end)
+
+SimTest.add("engine: move hints only show legal moves", function()
+    startNewGame(true)
+    -- the e2 bishop is pinned against the king by the rook on e7
+    game:loadFen("4k3/4r3/8/8/8/8/4B3/4K3 w - - 0 1")
+    SimTest.expectEq(#game:legalTargets("e2"), 0, "pinned bishop can't move")
+    local kingTargets = game:legalTargets("e1")
+    table.sort(kingTargets)
+    SimTest.expectEq(table.concat(kingTargets, ","), "d1,d2,f1,f2", "king steps off the e-file")
+    SimTest.expectEq(#game:legalTargets("e7"), 0, "not the user's piece to move")
+end)
+
+SimTest.add("engine: user mate ends the game at once", function()
+    startNewGame(true)
+    game:setUserHasMateInOne()
+    SimTest.expect(game:moveUser("e7", "g7"), "Qg7 accepted")
+    SimTest.expectEq(game:getStatus(), GAME_STATUS.USER_WON, "won right after the move")
+    SimTest.expect(not game:isComputersTurn() or game:isGameOver(), "nothing left for the computer")
+end)
+
+SimTest.add("engine: computer move comes from Ethereal within the limits", function()
+    startNewGame(true)
+    -- out of book: a middlegame position
+    game:loadFen("r1b2rk1/2q1b1pp/p2ppn2/1p6/3QP3/1BN1B3/PPP3PP/R4RK1 b - - 0 1")
+    game:setDifficulty({ 1, 3 })
+    local before = playdate.getCurrentTimeMilliseconds()
+    computerMove()
+    local ms = playdate.getCurrentTimeMilliseconds() - before
+    local last = game:getLastMove()
+    SimTest.expect(last ~= nil and not last.byUser, "computer moved")
+    SimTest.expect(ms < 3000, "depth 3 took " .. ms .. " ms")
+    SimTest.expect(game:getLastMoveText() ~= "", "move text recorded")
+end)
+
+SimTest.add("engine: saves as a move list and loads back", function()
+    startNewGame(true)
+    game:moveUser("e2", "e4")
+    computerMove()
+    game:moveUser("g1", "f3")
+    local saved = game:toSavedTable()
+    SimTest.expectEq(saved.version, 2, "save version")
+    SimTest.expectEq(#saved.game.moves, 3, "three moves saved")
+    local board = game:getBoard()
+    startNewGame(true)
+    SimTest.expect(game:initFromSavedTable(saved), "loads")
+    SimTest.expectEq(game:getBoard(), board, "same position")
+    SimTest.expect(game:isComputersTurn(), "computer to move after reload")
+    SimTest.expect(not game:initFromSavedTable({ Js_board = {} }), "an old Jester save is rejected")
 end)

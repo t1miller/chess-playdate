@@ -3,7 +3,6 @@ import "CoreLibs/sprites"
 import "CoreLibs/graphics"
 import "CoreLibs/ui"
 
-import 'engine/sunfish' -- for help highlighting squares piece can move to
 
 import 'helper/Utils'
 import 'helper/ImageCache'
@@ -53,7 +52,9 @@ function BoardGrid:init(isUserWhite)
 	self.board = nil
 	-- screen x, y the next changed piece animates from, while showPosition draws
 	self.animateFromXY = nil
-	self.availableMoves = {}
+	-- function(square) -> list of squares ("e4") the piece there can move
+	-- to; set by the view model (see setMoveHintProvider)
+	self.moveHintProvider = nil
 	self.availableMovesSprites = {}
 	self.animationDoneCallback = nil
 	self.selectedSquareSprite = Shape(-50, -50, SELECT_SQUARE_Z, 25, 25, SHAPE_TYPE.RECT_FILLED, nil, .5, img.kDitherTypeBayer8x8)
@@ -120,6 +121,12 @@ end
 
 function BoardGrid:isLightSquare(row, col)
 	return (row + col) % 2 == 0
+end
+
+-- provider(square) returns the legal destination squares for the piece on
+-- square, e.g. provider("g1") -> {"f3", "h3"}; used for the move hints
+function BoardGrid:setMoveHintProvider(provider)
+	self.moveHintProvider = provider
 end
 
 -- the board being shown (absolute board string), or nil while loading
@@ -297,19 +304,16 @@ end
 
 -- highlight where the piece at a screen row, column can move
 function BoardGrid:drawAvailableMoves(row, col)
-	-- sunfish works on the board as shown on screen, with the user's
-	-- pieces moving up, and returns screen rows and columns
-	local board = self.board
-	local screenBoard = iif(self.isUserWhite, board, Board.rotate(board))
-	local screenSquare = Board.squareName(col, 9 - row)
-	self.availableMoves = getMoveOptions(self.isUserWhite, screenSquare, screenBoard)
-
 	self:clearAvailableMoves()
+	if self.moveHintProvider == nil then
+		return
+	end
 
-	for key, _ in pairs(self.availableMoves) do
-		local rowCol = splitString(key,",")
-		local r = tonumber(rowCol[1])
-		local c = tonumber(rowCol[2])
+	local targets = self.moveHintProvider(Board.squareName(self:screenToSquare(row, col)))
+	for _, target in ipairs(targets) do
+		local file = string.byte(target, 1) - string.byte("a") + 1
+		local rank = tonumber(target:sub(2, 2))
+		local r, c = self:squareToScreen(file, rank)
 		local x, y = self:calculateXYfromRowCol(r, c)
 
 		local circleSprite

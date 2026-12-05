@@ -17,14 +17,15 @@ import 'game/Board'
 
 
 local DEBUG <const> = false
--- {time, depth}
+-- {max thinking seconds, max search depth (half-moves), description}
+-- TODO: tune on a real Playdate once its search speed is measured
 local GAME_DIFFICULTY = {
-    ["level 1"] = { 2, 4 },
-    ["level 2"] = { 10, 4 },
-    ["level 3"] = { 25, 5 },
-    ["level 4"] = { 100, 6 },
-    ["level 5"] = { 200, 6 },
-    ["level 6"] = {300, 7 },
+    ["level 1"] = { 1, 1, "looks 1 move ahead" },
+    ["level 2"] = { 1, 2, "looks 2 moves ahead" },
+    ["level 3"] = { 2, 4, "looks 4 moves ahead" },
+    ["level 4"] = { 2, 6, "looks 6 moves ahead" },
+    ["level 5"] = { 3, 10, "looks 10 moves ahead" },
+    ["level 6"] = { 5, 64, "looks as far as it can" },
 }
 
 class('ChessViewModel').extends()
@@ -59,6 +60,10 @@ function ChessViewModel:init()
     self.chessGame:setDifficulty(
         GAME_DIFFICULTY[self.difficulty]
     )
+    -- move hints show where the selected piece can legally go
+    self.boardGrid:setMoveHintProvider(function(square)
+        return self.chessGame:legalTargets(square)
+    end)
 
     -- self:showChooseColorDialog()
 
@@ -105,15 +110,17 @@ function ChessViewModel:newGame(isUserWhite, gameJustLaunched)
             self.history:reset(self.chessGame:getBoard())
             self:refreshViews()
 
-            local loadedGame = false
             if gameJustLaunched and self.gameSave:exists() then
-                -- todo handle case when color is black
-                self:loadPrevGame()
-                self.toast:show("Loaded previous game.", 60)
-                loadedGame = true
+                if self:loadPrevGame() then
+                    self.toast:show("Loaded previous game.", 60)
+                else
+                    self.gameSave:delete()
+                end
             end
             playGameStartSound()
-            if not loadedGame and not self.isUserWhite then
+            -- the computer opens when the user plays black, and resumes a
+            -- saved game that was left on its turn
+            if self.chessGame:isComputersTurn() and not self.chessGame:isGameOver() then
                 self:getComputersMove()
             end
             self.isGameReady = true
@@ -172,9 +179,14 @@ function ChessViewModel:getUsersMove()
     if not result then
         return false
     end
-    -- the computer replies once the user's piece has landed
+    -- once the user's piece has landed, the computer replies (or the
+    -- game is over)
     self:addMoveToHistory(self.chessGame:getUsersMove(), function()
-        self:getComputersMove()
+        if self.chessGame:isGameOver() then
+            self:showEndGameDialog(self.chessGame:getStatus())
+        else
+            self:getComputersMove()
+        end
     end)
     return true
 end
@@ -212,8 +224,11 @@ function ChessViewModel:undoMove()
     end
 end
 
+-- returns false if the save can't be loaded (e.g. from an older version)
 function ChessViewModel:loadPrevGame()
-    self.chessGame:initFromSavedTable(self.gameSave:get(GAME_SAVE_KEYS.ChessGame))
+    if not self.chessGame:initFromSavedTable(self.gameSave:get(GAME_SAVE_KEYS.ChessGame)) then
+        return false
+    end
 
     local history = GameHistory.fromSavedTable(self.gameSave:get(GAME_SAVE_KEYS.History))
     if history == nil or history:getLatestBoard() ~= self.chessGame:getBoard() then
@@ -225,12 +240,14 @@ function ChessViewModel:loadPrevGame()
 
     -- the save file is kept until a newer save replaces it, so quitting
     -- while the computer is thinking still leaves a game to resume
+    return true
 end
 
 function ChessViewModel:saveGame()
-    -- engine state is in flux while loading or searching; leave the
-    -- previous save untouched rather than write a corrupt one
-    if not self.isGameReady or self.chessGame:isComputerThinking() then
+    -- nothing to save until the game (and any saved game) has loaded. The
+    -- save is just the move list, so it's fine while the computer thinks:
+    -- reloading resumes its turn.
+    if not self.isGameReady then
         return
     end
 
@@ -312,7 +329,7 @@ function ChessViewModel:setupMenu()
     self.difficultyMenuItem = menu:addOptionsMenuItem("Difficulty", { "level 1", "level 2", "level 3", "level 4", "level 5", "level 6" }, self.difficulty, function(value)
 
         local difficultyToast = Toast(200,25)
-        difficultyToast:show("Difficulty: "..value.."\nComputer thinks "..GAME_DIFFICULTY[value][2].." moves ahead and\nspends up to "..GAME_DIFFICULTY[value][1].." seconds thinking.", 180)
+        difficultyToast:show("Difficulty: "..value.."\nComputer "..GAME_DIFFICULTY[value][3].." and\nspends up to "..GAME_DIFFICULTY[value][1].." seconds thinking.", 180)
 
         self.chessGame:setDifficulty(GAME_DIFFICULTY[value])
         self.settings:set(SettingKeys.difficulty, value)

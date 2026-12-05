@@ -38,7 +38,42 @@ void ethereal_new_game(void) {
     clearTT();
 }
 
-int ethereal_best_move(const char *fen, int timeLimitMs, int depthLimit, EtherealResult *result) {
+// Play the moves in `list` on the board, like Ethereal's uciPosition().
+// Returns 0, or -1 if a move isn't legal.
+static int applyMoveList(Board *board, const char *list) {
+    uint16_t moves[MAX_MOVES];
+    char moveStr[6], testStr[6];
+    Undo undo[1];
+    const char *ptr = list;
+    while (ptr != NULL && *ptr != '\0') {
+        while (*ptr == ' ') ptr++;
+        if (*ptr == '\0') break;
+        int len = 0;
+        while (ptr[len] != '\0' && ptr[len] != ' ') len++;
+        if (len < 4 || len > 5) return -1;
+        memcpy(moveStr, ptr, len);
+        moveStr[len] = '\0';
+        ptr += len;
+
+        int size = genAllLegalMoves(board, moves), found = 0;
+        for (int i = 0; i < size && !found; i++) {
+            moveToString(moves[i], testStr, board->chess960);
+            if (strcmp(moveStr, testStr) == 0) {
+                applyMove(board, moves[i], undo);
+                found = 1;
+            }
+        }
+        if (!found) return -1;
+
+        // As in uciPosition(): reset the history with the fifty-move
+        // counter, keeping only positions that could still repeat
+        if (board->halfMoveCounter == 0)
+            board->numMoves = 0;
+    }
+    return 0;
+}
+
+int ethereal_best_move(const char *fen, const char *moveList, int timeLimitMs, int depthLimit, EtherealResult *result) {
     Board board;
     uint16_t moves[MAX_MOVES], best = NONE_MOVE, ponder = NONE_MOVE;
     memset(result, 0, sizeof(*result));
@@ -46,6 +81,7 @@ int ethereal_best_move(const char *fen, int timeLimitMs, int depthLimit, Etherea
     if (timeLimitMs <= 0 && depthLimit <= 0) return -1;
 
     boardFromFEN(&board, fen, 0);
+    if (applyMoveList(&board, moveList) != 0) return -1;
     int legal = genAllLegalMoves(&board, moves);
     if (legal == 0) return -1;
 

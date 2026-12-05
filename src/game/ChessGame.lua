@@ -1,7 +1,9 @@
--- ChessGame: the game's interface to the Jester engine.
+-- ChessGame: the game's interface to chess. The rules (legal moves, check,
+-- mate, draws, notation, saving) come from NumbfishGame (engine/numbfish);
+-- the computer's moves come from the opening book, then from the Ethereal
+-- engine (C, see c/main.c). This is the only module that uses either.
 --
--- This is the only module that drives the engine. It exposes two separate
--- pieces of state:
+-- It exposes two separate pieces of state:
 --   * status:   where the game stands (GAME_STATUS), e.g. in progress, won, drawn
 --   * lastMove: what the most recent move did (captured, castled, check, ...),
 --               or nil when the last action was not a completed move
@@ -11,14 +13,24 @@
 -- of which color the user plays; the view flips them for display.
 
 import "CoreLibs/object"
+import "CoreLibs/timer"
 
 import 'helper/Utils'
-import 'engine/LuaJester'
+import 'engine/numbfish/Numbfish'
+import 'engine/numbfish/NumbfishNotation'
+import 'engine/numbfish/NumbfishGame'
+import 'engine/numbfish/NumbfishBook'
 import 'game/Board'
 
 local DEBUG <const> = false
-local getTime <const> = playdate.getElapsedTime
-local Engine <const> = JesterEngine
+local NF <const> = Numbfish
+local now <const> = playdate.getCurrentTimeMilliseconds
+
+local BOOK_PATH <const> = "engine/numbfish/books/Perfect2021.bin"
+-- Ethereal's transposition table size
+local HASH_MEGABYTES <const> = 2
+
+local SAVE_VERSION <const> = 2
 
 GAME_STATUS = {
     NEW_GAME = "NEW_GAME",
@@ -42,69 +54,64 @@ local GAME_OVER_STATUSES <const> = {
     [GAME_STATUS.STALEMATE] = true,
 }
 
--- only save non-empty prefixes of the engine's large preallocated tables
-local function nonZeroNestedTableSize(t)
-    if #t < 1 then return 0 end
-    for i = #t, 1, -1 do
-        for _, v in pairs(t[i]) do
-            if v ~= 0 then
-                return i
-            end
-        end
-    end
-    return #t
+-- "e2e4" -> {fromFile, fromRank, toFile, toRank}
+local function uciToMove(uci)
+    local a = string.byte("a")
+    return {
+        fromFile = string.byte(uci, 1) - a + 1, fromRank = tonumber(uci:sub(2, 2)),
+        toFile = string.byte(uci, 3) - a + 1, toRank = tonumber(uci:sub(4, 4)),
+    }
 end
 
-local function removeLastTwoMovesPgn()
-    local movesFlattened = splitString(Js_pgn, " ")
-    table.remove(movesFlattened)
-    table.remove(movesFlattened)
-    Js_pgn = ""
-    for i = 1, #movesFlattened do
-        Js_pgn = Js_pgn..movesFlattened[i].." "
+local function loadBook()
+    local size = playdate.file.getSize(BOOK_PATH)
+    local f = size and playdate.file.open(BOOK_PATH, playdate.file.kFileRead)
+    if not f then
+        printDebug("ChessGame: no opening book", DEBUG)
+        return nil
     end
-end
-
--- the move the engine just played, as absolute squares
-local function lastEngineMove()
-    local fromFile, fromRank = Board.squareIndexToFileRank(Js_origSquare)
-    local toFile, toRank = Board.squareIndexToFileRank(Js_destSquare)
-    return { fromFile = fromFile, fromRank = fromRank, toFile = toFile, toRank = toRank }
+    local data = f:read(size)
+    f:close()
+    return NF.Book.new(data)
 end
 
 class('ChessGame').extends()
 
 function ChessGame:init()
     ChessGame.super.init(self)
-    self.status = GAME_STATUS.NEW_GAME
-    self.lastMove = nil
-    self.illegalMoveLeavesKingInCheck = false
-    printDebug("ChessGame: initialized jester engine", DEBUG)
+    self.book = loadBook()
+    self.thinkSeconds = 2
+    self.maxDepth = 4
+    ethereal.init(HASH_MEGABYTES)
+    self:resetState(NF.Game.new())
 end
 
-function ChessGame:newGame(isUserWhite, onProgressCallback, onDoneCallback)
-    printDebug("ChessGame: newGame() search depth = " .. Js_maxDepth .. " search timeout = " .. (Js_searchTimeout) .. " seconds", DEBUG)
-    playdate.resetElapsedTime()
-    self.status = GAME_STATUS.NEW_GAME
+function ChessGame:resetState(game)
+    self.game = game
     self.lastMove = nil
+    self.lastMoveText = ""
     self.illegalMoveLeavesKingInCheck = false
+    self.computersMove = nil
+    self.usersMove = nil
     self.computerThinking = false
+    self:refreshStatus()
+end
+
+-- The engine needs no warm-up, but newGame keeps the asynchronous interface
+-- (progress, then onDoneCallback on a later frame) the view model expects.
+function ChessGame:newGame(isUserWhite, onProgressCallback, onDoneCallback)
     if self.timer then
         self.timer:remove()
         self.timer = nil
     end
     self.isUserWhite = isUserWhite
-    self.computersMove = nil
-    self.usersMove = nil
+    self:resetState(NF.Game.new())
+    ethereal.newGame()
     self.gameLoading = true
-    local newGameCoroutine = coroutine.create(function()
-        Engine.initGame()
-        Engine.updateDisplay()
+    local loading = coroutine.create(function()
         self.gameLoading = false
-        printDebug("ChessGame: newGame() took "..getTime().." seconds", DEBUG)
     end)
-
-    self.timer = longRunningTask(newGameCoroutine, 2.3, 10, onProgressCallback, onDoneCallback)
+    self.timer = longRunningTask(loading, 0.1, 10, onProgressCallback, onDoneCallback)
 end
 
 -- returns true if the move was legal and played
@@ -113,86 +120,93 @@ function ChessGame:moveUser(from, to)
     self.lastMove = nil
     self.illegalMoveLeavesKingInCheck = false
     if from == "" or to == "" then
-        printDebug("ChessGame: moveUser() move empty", DEBUG)
         return false
     end
-
-    local boardBefore = Engine.getBoard()
-    if not Engine.enterMove(from, to, "") then
-        printDebug("ChessGame: moveUser() move is invalid", DEBUG)
-        self.illegalMoveLeavesKingInCheck = Js_userInCheck
+    local uci = from .. to
+    local check = self.game:checkMove(uci)
+    if check ~= NF.MOVE_CHECK.LEGAL then
+        self.illegalMoveLeavesKingInCheck = check == NF.MOVE_CHECK.LEAVES_KING_IN_CHECK
         return false
     end
-
-    self.usersMove = lastEngineMove()
-
-    self:recordMove(true, self.usersMove, boardBefore)
+    self:playMove(uci, true)
     return true
+end
+
+-- play a legal move on the game and record what it did
+function ChessGame:playMove(uci, byUser)
+    local white = self.game:sideToMove() == NF.WHITE
+    local number = self.game:fullmoveNumber()
+    local info = self.game:play(uci)
+    local move = uciToMove(uci)
+    if byUser then self.usersMove = move else self.computersMove = move end
+    self.lastMove = {
+        byUser = byUser,
+        captured = info.captured,
+        castled = info.castled,
+        promoted = info.promoted,
+        check = info.check,
+    }
+    self.lastMoveText = white and (number .. "." .. info.san) or info.san
+    self:refreshStatus()
+end
+
+-- the computer's move: from the opening book if possible, otherwise
+-- Ethereal's best move within the time and depth limits
+function ChessGame:chooseComputerMove()
+    if self.book then
+        local bookMove = self.book:pickMove(self.game)
+        if bookMove then
+            return bookMove
+        end
+    end
+    local moves = table.concat(self.game.moves, " ")
+    local move, depth, score, nodes, ms = ethereal.bestMove(
+        self.game.startFen, moves, math.floor(self.thinkSeconds * 1000), self.maxDepth)
+    printDebug(("ChessGame: ethereal %s depth %s score %s nodes %s in %s ms")
+        :format(tostring(move), tostring(depth), tostring(score), tostring(nodes), tostring(ms)), DEBUG)
+    return move or self.game:legalMoves()[1]
 end
 
 function ChessGame:moveComputer(onProgressCallback, onDoneCallback)
     self.lastMove = nil
     self.illegalMoveLeavesKingInCheck = false
-    local computersMoveCoroutine = coroutine.create(function()
+    local thinking
+    if self.game:isOver() then
+        -- nothing to play (e.g. the user just gave mate)
+        thinking = coroutine.create(function() end)
+    else
         self.computerThinking = true
-        printDebug("ChessGame: Jst_Play start", DEBUG)
-        local boardBefore = Engine.getBoard()
-        Engine.play()
-        printDebug("ChessGame: Jst_Play done", DEBUG)
-
-        self.computersMove = lastEngineMove()
-
-        printDebug("ChessGame: nodes searched= " .. Js_cCompNodes .. " time=" .. getTime().." depth="..Js_maxDepth, DEBUG)     -- to see performance
-        self:recordMove(false, self.computersMove, boardBefore)
-        self.computerThinking = false
-    end)
-
-    self.timer = longRunningTask(computersMoveCoroutine, Js_searchTimeout, 25, onProgressCallback, onDoneCallback)
+        thinking = coroutine.create(function()
+            -- let a frame draw "Thinking..." first: the search itself
+            -- blocks until it's done (see c/ethereal_api.h)
+            coroutine.yield()
+            local uci = self:chooseComputerMove()
+            self:playMove(uci, false)
+            self.computerThinking = false
+        end)
+    end
+    self.timer = longRunningTask(thinking, self.thinkSeconds, 10, onProgressCallback, onDoneCallback)
 end
 
--- capture what the move just played did, then update the game status
-function ChessGame:recordMove(byUser, move, boardBefore)
-    self.lastMove = {
-        byUser = byUser,
-        captured = Js_captured,
-        castled = Js_castled,
-        -- the engine doesn't flag promotions for user moves, so check the board
-        promoted = Board.isPromotion(boardBefore, move.fromFile, move.fromRank, move.toRank),
-        check = Js_fCheck_kc,
-    }
-    self:refreshStatus()
-end
-
--- derive the game status from the engine's flags
+-- derive the game status from the rules
 function ChessGame:refreshStatus()
-    -- the engine reports stalemate as mate without check
-    if Js_fMate_kc and not Js_fCheck_kc then
-        Js_fStalemate = true
-    end
-
-    local status = GAME_STATUS.IN_PROGRESS
-    if Js_nGameMoves == 0 then
-        status = GAME_STATUS.NEW_GAME
-    end
-
-    if Js_fMate_kc then
-        status = iif(Js_fUserWin_kc, GAME_STATUS.USER_WON, GAME_STATUS.COMPUTER_WON)
-    end
-    if Js_bDraw ~= 0 then
+    local s = self.game:status()
+    local status
+    if s == NF.STATUS.PLAYING then
+        status = self.game:moveCount() == 0 and GAME_STATUS.NEW_GAME or GAME_STATUS.IN_PROGRESS
+    elseif s == NF.STATUS.CHECKMATE then
+        -- the side to move is mated
+        local userMated = (self.game:sideToMove() == NF.WHITE) == (self.isUserWhite ~= false)
+        status = userMated and GAME_STATUS.COMPUTER_WON or GAME_STATUS.USER_WON
+    elseif s == NF.STATUS.STALEMATE then
+        status = GAME_STATUS.STALEMATE
+    elseif s == NF.STATUS.REPETITION then
+        status = GAME_STATUS.DRAW_BY_REPETITION
+    elseif s == NF.STATUS.INSUFFICIENT_MATERIAL then
+        status = GAME_STATUS.INSUFFICIENT_MATERIAL
+    else
         status = GAME_STATUS.DRAW
     end
-    if Js_fStalemate then
-        status = GAME_STATUS.STALEMATE
-    end
-    if Js_fAbandon then
-        status = GAME_STATUS.RESIGN
-    end
-    if Js_bDraw == 3 then
-        status = GAME_STATUS.DRAW_BY_REPETITION
-    elseif Js_bDraw == 1 then
-        status = GAME_STATUS.INSUFFICIENT_MATERIAL
-    end
-
     self.status = status
     printDebug("ChessGame: status = " .. self.status, DEBUG)
 end
@@ -210,17 +224,21 @@ function ChessGame:wasIllegalMoveIntoCheck()
     return self.illegalMoveLeavesKingInCheck
 end
 
+-- true when it's the computer's move
+function ChessGame:isComputersTurn()
+    return (self.game:sideToMove() == NF.WHITE) ~= (self.isUserWhite ~= false)
+end
+
 function ChessGame:isGameOver()
     return GAME_OVER_STATUSES[self.status] == true
 end
 
 function ChessGame:undoLastTwoMoves()
-    if Js_nGameMoves < 2 then
+    if self.game:moveCount() < 2 then
         return false
     end
-    Engine.undoMove()
-    Engine.undoMove()
-    removeLastTwoMovesPgn()
+    self.game:undo()
+    self.game:undo()
     self.lastMove = nil
     self.illegalMoveLeavesKingInCheck = false
     self:refreshStatus()
@@ -235,41 +253,40 @@ function ChessGame:isComputerThinking()
     return self.computerThinking
 end
 
--- params = {searchTimeoutSeconds, maxDepth}
+-- params = {thinkingSeconds, maxDepth}
 function ChessGame:setDifficulty(params)
-    Js_searchTimeout = params[1]
-    Js_maxDepth = params[2]
-    Js_maxDepthSeek = (Js_maxDepth - 1)
-    -- todo variables need to be reinitialized because they
-    -- depend on maxDepth
-    printDebug("ChessGame: difficulty set: timeout = " .. Js_searchTimeout .. " seconds, depth = " .. Js_maxDepth, DEBUG)
+    self.thinkSeconds = params[1]
+    self.maxDepth = params[2]
+    printDebug("ChessGame: difficulty set: " .. self.thinkSeconds .. " seconds, depth " .. self.maxDepth, DEBUG)
 end
 
 -- board string with white at the bottom (see game/Board.lua)
 function ChessGame:getBoard()
-    return Engine.getBoard()
+    return self.game:board()
 end
 
--- the last move as written in the engine's PGN, e.g. "1.e2-e4" or "Nb8-c6"
+-- legal destination squares ("e4") for the piece on a square, if it's the
+-- side to move's
+function ChessGame:legalTargets(square)
+    return self.game:legalTargets(square)
+end
+
+-- the last move as shown in the move list, e.g. "1.e4" or "Nc6"
 function ChessGame:getLastMoveText()
-    local tokens = splitString(Js_pgn, " ")
-    return tokens[#tokens] or ""
+    return self.lastMoveText
 end
 
+-- moves paired by full move, newest first: {{white, black}, ...}
 function ChessGame:getPGNMoves()
-    printDebug("ChessGame: getMoves() pgn: "..Js_pgn, DEBUG)
-    local movesFlattened = splitString(Js_pgn, " ")
-    local moves = {}
-    local j = 1
-    for i = 1, #movesFlattened, 2 do
-        if i + 1 <= #movesFlattened then
-            moves[j] = {movesFlattened[i],movesFlattened[i+1]}
+    local rows = {}
+    for i, san in ipairs(self.game.sanMoves) do
+        if i % 2 == 1 then
+            rows[#rows + 1] = { san }
         else
-            moves[j] = {movesFlattened[i]}
+            table.insert(rows[#rows], san)
         end
-        j += 1
     end
-    return reverseTable(moves)
+    return reverseTable(rows)
 end
 
 -- {fromFile, fromRank, toFile, toRank} of the computer's last move
@@ -282,263 +299,53 @@ function ChessGame:getUsersMove()
     return self.usersMove
 end
 
+-- start from a position (debugging and tests)
+function ChessGame:loadFen(fen)
+    self:resetState(NF.Game.new(fen))
+end
+
 -- debug positions, for testing in the simulator
 function ChessGame:setUserHasFiveQueens()
-    Engine.setFen("7k/QQQQQ3/2P3K1/8/8/8/8/8 w - - 0 40")
+    self:loadFen("7k/QQQQQ3/2P3K1/8/8/8/8/8 w - - 0 40")
 end
 
 function ChessGame:setUserHasMateInOne()
-    Engine.setFen("7k/4Q3/2P3K1/8/8/8/8/8 w - - 0 40")
+    self:loadFen("7k/4Q3/2P3K1/8/8/8/8/8 w - - 0 40")
 end
 
 function ChessGame:setComputerHasFiveQueens()
-    Engine.setFen("7K/qqqqq3/2p3k1/8/8/8/8/8 w - - 0 40")
+    self:loadFen("7K/qqqqq3/2p3k1/8/8/8/8/8 b - - 0 40")
 end
 
 function ChessGame:setComputerHasMateInOne()
-    Engine.setFen("7K/4q3/2p3k1/8/8/8/8/8 w - - 0 40")
+    self:loadFen("7K/4q3/2p3k1/8/8/8/8/8 b - - 0 40")
 end
 
 function ChessGame:setUserPromotePawn()
-    Engine.setFen("7b/P7/K7/8/8/8/7k/8 w - - 0 40")
+    self:loadFen("7b/P7/K7/8/8/8/7k/8 w - - 0 40")
 end
 
 function ChessGame:setComputerPromotePawn()
-    Engine.setFen("7K/8/k7/8/8/8/p7/8 w - - 0 40")
-end
-
-function ChessGame:setCapturedPieceScoreChanges()
-    Engine.setFen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w - - 0 40")
+    self:loadFen("7K/8/k7/8/8/8/p7/8 b - - 0 40")
 end
 
 function ChessGame:toSavedTable()
-    -- only save non empty values
-    local Js_movesListSize = nonZeroNestedTableSize(Js_movesList)
-    local Js_movesListCopy = {}
-    for i=1, Js_movesListSize, 1 do
-        Js_movesListCopy[i] = Js_movesList[i]
-    end
-
-    -- only save non empty values
-    local Js_TreeSize = nonZeroNestedTableSize(Js_Tree)
-    local Js_TreeCopy = {}
-    for i=1, Js_TreeSize, 1 do
-        Js_TreeCopy[i] = Js_Tree[i]
-    end
-
     return {
-        -- start of ResetData() variables
-        ["Js_movesListCopy"] = Js_movesListCopy, --compress this w/ Js_movesListCopy
-        ["Js_TreeCopy"] = Js_TreeCopy, --compress this w/ Js_TreeCopy
-        -- ["Js_movesList"] = Js_movesList,
-        -- ["Js_Tree"] = Js_Tree,
-        ["Js_treePoint"] = Js_treePoint,
-        ["Js_variants"] = Js_variants,
-        ["Js_flagCheck"] = Js_flagCheck,
-        ["Js_flagEat"] = Js_flagEat,
-        ["Js_menacePawn"] = Js_menacePawn,
-        ["Js_scorePP"] = Js_scorePP,
-        ["Js_scoreTP"] = Js_scoreTP,
-        ["Js_eliminate0"] = Js_eliminate0,
-        ["Js_eliminate1"] = Js_eliminate1,
-        ["Js_eliminate3"] = Js_eliminate3,
-        ["Js_pieceMap"] = Js_pieceMap,
-        ["Js_pawnMap"] = Js_pawnMap,
-        ["Js_nMvtOnBoard"] = Js_nMvtOnBoard,
-        ["Js_scoreOnBoard"] = Js_scoreOnBoard,
-        ["Js_pieceIndex"] = Js_pieceIndex,
-
-        -- ["Js_arrowData"] = Js_arrowData, -- not going to save, let ResetData initialize
-        -- ["Js_crossData"] = Js_crossData, -- not going to save, let ResetData initialize
-        
-        ["Js_agress"] = Js_agress,
-        ["Js_wPawnMvt"] = Js_wPawnMvt,
-        ["Js_bPawnMvt"] = Js_bPawnMvt,
-        ["Js_knightMvt"] = Js_knightMvt,
-        ["Js_bishopMvt"] = Js_bishopMvt,
-        ["Js_kingMvt"] = Js_kingMvt,
-        ["Js_killArea"] = Js_killArea,
-
-        ["Js_storage"] = Js_storage, -- not going to save, let ResetData initialize
-        -- ["Js_nextCross"] = Js_nextCross, -- not going to save, let ResetData initialize
-        -- ["Js_nextArrow"] = Js_nextArrow, -- not going to save, let ResetData initialize
-
-        -- done w/ ResetData() variables
-        -- start of InitGame
-        ["Js_flip"] = Js_flip,
-        ["Js_fInGame"] = Js_fInGame,
-        ["Js_fGameOver"] = Js_fGameOver,
-        ["Js_fCheck_kc"] = Js_fCheck_kc,
-        ["Js_fMate_kc"] = Js_fMate_kc,
-        ["Js_fSoonMate_kc"] = Js_fSoonMate_kc,
-        ["Js_bDraw"] = Js_bDraw,
-        ["Js_fStalemate"] = Js_fStalemate,
-        ["Js_fAbandon"] = Js_fAbandon,
-        ["Js_fUserWin_kc"] = Js_fUserWin_kc,
-        -- start of InitArrow()
-        -- done w/ InitArrow()
-        -- start of InitMoves()
-        -- ["Js_virtualBoard"] = Js_virtualBoard, not neccessary
-        -- ["Js_direction"] = Js_direction, not neccessary
-        -- ["Js_maxJobs"] = Js_maxJobs, not neccessary
-        -- ["Js_pawn"] = Js_pawn, not neccessary
-        -- ["Js_bkPawn"] = Js_bkPawn, not neccessary
-        -- ["Js_reguBoard"] = Js_reguBoard, not neccessary
-        -- done w/ InitMoves()
-        ["Js_working"] = Js_working,
-        ["Js_working2"] = Js_working2,
-        ["Js_flag"] = Js_flag,
-        ["Js_cNodes"] = Js_cNodes,
-        ["Js_indenSqr"] = Js_indenSqr,
-        ["Js_scoreDither"] = Js_scoreDither,
-        ["Js__alpha"] = Js__alpha,
-        ["Js__beta"] = Js__beta,
-        ["Js_dxAlphaBeta"] = Js_dxAlphaBeta,
-        ["Js_maxDepthSeek"] = Js_maxDepthSeek,
-        ["Js_nMovesMade"] = Js_nMovesMade,
-        ["Js_specialScore"] = Js_specialScore,
-        ["Js_nGameMoves"] = Js_nGameMoves,
-        ["Js_fiftyMoves"] = Js_fiftyMoves,
-        ["Js_hint"] = Js_hint,
-        ["Js_fDevl"] = Js_fDevl,
-        ["Js_roquer"] = Js_roquer,
-        ["Js_board"] = Js_board,
-        ["Js_color"] = Js_color,
-        ["Js_computer"] = Js_computer,
-        ["Js_player"] = Js_player,
-        ["Js_enemy"] = Js_enemy,
-        -- start of InitStatus()
-        -- ["Js_black"] = Js_black, not neccessary
-        -- ["Js_white"] = Js_white, not neccessary
-        ["Js_pmatrl"] = Js_pmatrl,
-        ["Js_matrl"] = Js_matrl,
-        ["Js_piecesCount"] = Js_piecesCount,
-        -- ["Js_hollow"] = Js_hollow, not neccessary
-        -- end of InitStatus()
-        ["Js_pgn"] = Js_pgn,
-        -- end of InitGame()
-        -- start of ChessGame
-        -- ["computerThinking"] = self.computerThinking
-        -- end of ChessGame
+        version = SAVE_VERSION,
+        isUserWhite = self.isUserWhite,
+        game = self.game:toSavedTable(),
     }
 end
 
+-- returns false if data isn't a save this version can load
 function ChessGame:initFromSavedTable(data)
-            -- start of ResetData() variables
-        local Js_movesListCopy = data["Js_movesListCopy"] --compress this w/ Js_movesListCopy
-        local Js_TreeCopy = data["Js_TreeCopy"] --compress this w/ Js_TreeCopy
-        -- Js_movesList = data["Js_movesList"]
-        -- Js_Tree = data["Js_Tree"]
-
-        Js_treePoint = data["Js_treePoint"]
-        Js_variants = data["Js_variants"]
-        Js_flagCheck = data["Js_flagCheck"]
-        Js_flagEat = data["Js_flagEat"]
-        Js_menacePawn = data["Js_menacePawn"]
-        Js_scorePP = data["Js_scorePP"]
-        Js_scoreTP = data["Js_scoreTP"]
-        Js_eliminate0 = data["Js_eliminate0"]
-        Js_eliminate1 = data["Js_eliminate1"]
-        Js_eliminate3 = data["Js_eliminate3"]
-        Js_pieceMap = data["Js_pieceMap"]
-        Js_pawnMap = data["Js_pawnMap"]
-        Js_nMvtOnBoard = data["Js_nMvtOnBoard"]
-        Js_scoreOnBoard = data["Js_scoreOnBoard"]
-        Js_pieceIndex = data["Js_pieceIndex"]
-
-        -- Js_arrowData = data["Js_arrowData"] -- not going to save, let ResetData initialize
-        -- Js_crossData = data["Js_crossData"] -- not going to save, let ResetData initialize
-
-        Js_agress = data["Js_agress"]
-        Js_wPawnMvt = data["Js_wPawnMvt"]
-        Js_bPawnMvt = data["Js_bPawnMvt"]
-        Js_knightMvt = data["Js_knightMvt"]
-        Js_bishopMvt = data["Js_bishopMvt"]
-        Js_kingMvt = data["Js_kingMvt"]
-        Js_killArea = data["Js_killArea"]
-
-        Js_storage = data["Js_storage"] -- not going to save, let ResetData initialize
-        -- Js_nextCross = data["Js_nextCross"] -- not going to save, let ResetData initialize
-        -- Js_nextArrow = data["Js_nextArrow"] -- not going to save, let ResetData initialize
-
-        -- done w/ ResetData() variables
-        -- start of InitGame
-        Js_flip = data["Js_flip"]
-        Js_fInGame = data["Js_fInGame"]
-        Js_fGameOver = data["Js_fGameOver"]
-        Js_fCheck_kc = data["Js_fCheck_kc"]
-        Js_fMate_kc = data["Js_fMate_kc"]
-        Js_fSoonMate_kc = data["Js_fSoonMate_kc"]
-        Js_bDraw = data["Js_bDraw"]
-        Js_fStalemate = data["Js_fStalemate"]
-        Js_fAbandon = data["Js_fAbandon"]
-        Js_fUserWin_kc = data["Js_fUserWin_kc"]
-        -- start of InitArrow()
-        -- done w/ InitArrow()
-        -- start of InitMoves()
-        -- Js_virtualBoard = data["Js_virtualBoard"] not neccessary
-        -- Js_direction = data["Js_direction"] not neccessary
-        -- Js_maxJobs = data["Js_maxJobs"] not neccessary
-        -- Js_pawn = data["Js_pawn"]
-        -- Js_bkPawn = data["Js_bkPawn"] not neccessary
-        -- Js_reguBoard = data["Js_reguBoard"] not neccessary
-        -- done w/ InitMoves()
-        Js_working = data["Js_working"]
-        Js_working2 = data["Js_working2"]
-        Js_flag = data["Js_flag"]
-        Js_cNodes = data["Js_cNodes"]
-        Js_indenSqr = data["Js_indenSqr"]
-        Js_scoreDither = data["Js_scoreDither"]
-        Js__alpha = data["Js__alpha"]
-        Js__beta = data["Js__beta"]
-        Js_dxAlphaBeta = data["Js_dxAlphaBeta"]
-        Js_maxDepthSeek = data["Js_maxDepthSeek"]
-        Js_nMovesMade = data["Js_nMovesMade"]
-        Js_specialScore = data["Js_specialScore"]
-        Js_nGameMoves = data["Js_nGameMoves"]
-        Js_fiftyMoves = data["Js_fiftyMoves"]
-        Js_hint = data["Js_hint"]
-        Js_fDevl = data["Js_fDevl"]
-        Js_roquer = data["Js_roquer"]
-        Js_board = data["Js_board"]
-        Js_color = data["Js_color"]
-        Js_computer = data["Js_computer"]
-        Js_player = data["Js_player"]
-        Js_enemy = data["Js_enemy"]
-        -- start of InitStatus() here
-        -- Js_black = data["Js_black"], not neccessary
-        -- Js_white = data["Js_white"], not neccessary
-        Js_pmatrl = data["Js_pmatrl"]
-        Js_matrl = data["Js_matrl"]
-        Js_piecesCount = data["Js_piecesCount"]
-        -- Js_hollow = data["Js_hollow"], not neccessary
-        -- end of InitStatus()
-        Js_pgn = data["Js_pgn"]
-        -- end of InitGame()
-        -- start of ChessGame
-        self.computersMove = nil
-        self.usersMove = nil
-        -- self.computerThinking = data["computerThinking"]
-        -- end of ChessGame
-
-        for i = 1, 512, 1 do
-            if i <= #Js_movesListCopy then
-                Js_movesList[i] = Js_movesListCopy[i]
-            else
-                Js_movesList[i] = {gamMv = 0, score = 0, piece = 0, color = 0}
-            end
-        end
-
-        for i = 1, 2000, 1 do
-            if i <= #Js_TreeCopy then
-                Js_Tree[i] = Js_TreeCopy[i]
-            else
-                Js_Tree[i] = {replay = 0, f = 0, t = 0, flags = 0, score = 0}
-            end
-        end
-
-        -- status is derived from the restored engine flags
-        self.lastMove = nil
-        self.illegalMoveLeavesKingInCheck = false
-        self:refreshStatus()
+    if type(data) ~= "table" or data.version ~= SAVE_VERSION then
+        return false
+    end
+    local game = NF.Game.fromSavedTable(data.game)
+    if game == nil then
+        return false
+    end
+    self:resetState(game)
+    return true
 end

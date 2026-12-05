@@ -1,11 +1,11 @@
--- Engine match: numbfish (the Lua port) against Jester (the engine the
--- game used before), at the same time per move, in the Simulator.
--- NumbfishGame is the referee: it checks every move and decides results.
+-- Engine match: numbfish (the Lua port) against Ethereal (C, the game's
+-- engine), in the Simulator. NumbfishGame is the referee: it checks every
+-- move and decides results. Ethereal can be given less time (or a depth
+-- cap) to see how the difficulty levels compare.
 --
 -- Each opening is played twice, once with numbfish as white and once as
 -- black. Results go to results.json via SimTest.print.
 
-import "engine/LuaJester"
 import "engine/numbfish/Numbfish"
 import "engine/numbfish/NumbfishNotation"
 import "engine/numbfish/NumbfishGame"
@@ -15,9 +15,10 @@ import "game/Board"
 local NF = Numbfish
 local now <const> = playdate.getCurrentTimeMilliseconds
 
-local MOVE_MS <const> = 500       -- thinking time per move, for both engines
+local MOVE_MS <const> = 500       -- numbfish's thinking time per move
+local ETHEREAL_MS <const> = 500   -- Ethereal's thinking time per move
+local ETHEREAL_DEPTH <const> = 0  -- Ethereal's depth cap (0 = none)
 local MAX_PLIES <const> = 200     -- longer games are scored as draws
-local JESTER_MAX_DEPTH <const> = 10
 local NUMBFISH_YIELD_MS <const> = 20
 
 local OPENINGS <const> = {
@@ -108,45 +109,27 @@ local function numbfishMove(game, searcher, stats)
     return NF.moveToUci(pos, best)
 end
 
--- Jester's move, played on its own board; returns it in coordinate notation
-local function jesterMove(game, stats)
-    Js_searchTimeout = MOVE_MS / 1000
-    Js_maxDepth = JESTER_MAX_DEPTH
-    Js_maxDepthSeek = JESTER_MAX_DEPTH - 1
-    playdate.resetElapsedTime()
-    runInCoroutine(function() JesterEngine.play() end)
-    stats.depthTotal += Js_depth_Seek or 0
+-- Ethereal's move for the referee's game
+local function etherealMove(game, stats)
+    local move, depth, _, nodes = ethereal.bestMove(game.startFen, table.concat(game.moves, " "), ETHEREAL_MS, ETHEREAL_DEPTH)
+    stats.depthTotal += depth or 0
     stats.searchedMoves += 1
-    local from, to = squareName(Js_origSquare), squareName(Js_destSquare)
-    local uci = from .. to
-    -- a pawn reaching the last rank: Jester promotes to a queen
-    local fromFile, fromRank = Board.squareIndexToFileRank(Js_origSquare)
-    local _, toRank = Board.squareIndexToFileRank(Js_destSquare)
-    local piece = Board.pieceAt(game:board(), fromFile, fromRank):upper()
-    if piece == "P" and (toRank == 8 or toRank == 1) then
-        uci = uci .. "q"
-    end
-    return uci
+    coroutine.yield()
+    return move
 end
 
 local function playGame(opening, numbfishWhite, seed)
     math.randomseed(seed)
     local game = NF.Game.new()
     local searcher = NF.Searcher.new()
-    runInCoroutine(function()
-        JesterEngine.initGame()
-        JesterEngine.updateDisplay()
-    end)
+    ethereal.newGame()
     local stats = {
         numbfish = { depthTotal = 0, searchedMoves = 0, nodes = 0, bookMoves = 0 },
-        jester = { depthTotal = 0, searchedMoves = 0 },
+        ethereal = { depthTotal = 0, searchedMoves = 0 },
     }
 
-    -- the opening moves, on both boards
     for uci in opening:gmatch("%S+") do
         assert(game:play(uci), "opening move " .. uci)
-        assert(runInCoroutine(function() return JesterEngine.enterMove(uci:sub(1, 2), uci:sub(3, 4), "") end),
-            "Jester rejected opening move " .. uci)
     end
 
     while game:status() == NF.STATUS.PLAYING and game:moveCount() < MAX_PLIES do
@@ -155,25 +138,15 @@ local function playGame(opening, numbfishWhite, seed)
         local uci
         if numbfishToMove then
             uci = numbfishMove(game, searcher, stats.numbfish)
-            local ok = runInCoroutine(function()
-                return JesterEngine.enterMove(uci:sub(1, 2), uci:sub(3, 4), "")
-            end)
-            if not ok then
-                return { result = "aborted", reason = "Jester rejected " .. uci, game = game, stats = stats }
-            end
         else
-            uci = jesterMove(game, stats.jester)
+            uci = etherealMove(game, stats.ethereal)
         end
-        if game:play(uci) == nil then
+        if uci == nil or game:play(uci) == nil then
             return {
                 result = "aborted",
-                reason = (numbfishToMove and "numbfish" or "Jester") .. " played illegal " .. uci,
+                reason = (numbfishToMove and "numbfish" or "Ethereal") .. " played illegal " .. tostring(uci),
                 game = game, stats = stats,
             }
-        end
-        -- both engines must agree on the board
-        if JesterEngine.getBoard() ~= game:board() then
-            return { result = "aborted", reason = "boards differ after " .. uci, game = game, stats = stats }
         end
         coroutine.yield()
     end
@@ -188,8 +161,9 @@ local function playGame(opening, numbfishWhite, seed)
         game = game, stats = stats }
 end
 
-SimTest.add("match: numbfish vs Jester", function()
+SimTest.add("match: numbfish vs Ethereal", function()
     loadBook()
+    ethereal.init(2)
     local score, games = 0, 0
     local tally = { win = 0, draw = 0, loss = 0, aborted = 0 }
     for o, opening in ipairs(OPENINGS) do
@@ -210,8 +184,8 @@ SimTest.add("match: numbfish vs Jester", function()
                 games += 1
                 score += (outcome == "win" and 1 or (outcome == "draw" and 0.5 or 0))
             end
-            local n, j = r.stats.numbfish, r.stats.jester
-            SimTest.print(("game %d: numbfish %s, %s (%s) in %d plies | numbfish avg depth %.1f, %d nps, %d book moves | Jester avg depth %.1f")
+            local n, j = r.stats.numbfish, r.stats.ethereal
+            SimTest.print(("game %d: numbfish %s, %s (%s) in %d plies | numbfish avg depth %.1f, %d nps, %d book moves | Ethereal avg depth %.1f")
                 :format(games + tally.aborted, numbfishWhite and "white" or "black", outcome, r.reason, r.game:moveCount(),
                     n.searchedMoves > 0 and n.depthTotal / n.searchedMoves or 0,
                     n.searchedMoves > 0 and n.nodes * 1000 // (n.searchedMoves * MOVE_MS) or 0,

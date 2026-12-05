@@ -3,9 +3,10 @@
 //
 //   ethereal.init(hashMegabytes)
 //   ethereal.newGame()
-//   ethereal.bestMove(fen, timeLimitMs, depthLimit)
+//   ethereal.bestMove(fen, moves, timeLimitMs, depthLimit)
+//       moves: the game's moves from fen, "e2e4 e7e5 ..." ("" for none)
 //       -> move ("e2e4"), depth, score (centipawns), nodes, elapsedMs
-//       -> nil if the side to move has no legal moves
+//       -> nil if there are no legal moves or a move isn't legal
 //   ethereal.perft(fen, depth) -> number of leaf positions
 //
 // Ethereal is free software under the GNU GPL v3 (c/ethereal/LICENSE).
@@ -38,10 +39,11 @@ static int lua_newGame(lua_State *L) {
 static int lua_bestMove(lua_State *L) {
     (void) L;
     const char *fen = pd->lua->getArgString(1);
-    int timeLimitMs = pd->lua->getArgInt(2);
-    int depthLimit = pd->lua->getArgInt(3);
+    const char *moves = pd->lua->getArgString(2);
+    int timeLimitMs = pd->lua->getArgInt(3);
+    int depthLimit = pd->lua->getArgInt(4);
     EtherealResult r;
-    if (fen == NULL || ethereal_best_move(fen, timeLimitMs, depthLimit, &r) != 0) {
+    if (fen == NULL || ethereal_best_move(fen, moves, timeLimitMs, depthLimit, &r) != 0) {
         pd->lua->pushNil();
         return 1;
     }
