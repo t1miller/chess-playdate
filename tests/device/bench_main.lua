@@ -108,6 +108,11 @@ local steps = {
             if move == false then
                 return true -- keep stepping next frame
             end
+            if move == nil then
+                show("C  stepped search failed")
+                return
+            end
+            depth, nodes, elapsed = depth or 0, nodes or 0, elapsed or 0
             local ms = now() - t
             local nps = math.floor(nodes / math.max(elapsed, 1) * 1000)
             results[#results + 1] = { engine = "ethereal", label = "stepped", ms = ms, depth = depth, nodes = nodes, nps = nps, frames = frames }

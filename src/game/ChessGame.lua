@@ -38,6 +38,9 @@ local THINK_SLICE_MS <const> = 60
 
 local SAVE_VERSION <const> = 2
 
+---One of the GAME_STATUS values.
+---@alias GameStatus string
+
 GAME_STATUS = {
     NEW_GAME = "NEW_GAME",
     IN_PROGRESS = "IN_PROGRESS",
@@ -61,6 +64,8 @@ local GAME_OVER_STATUSES <const> = {
 }
 
 -- "e2e4" -> {fromFile, fromRank, toFile, toRank}
+---@param uci Uci
+---@return Move
 local function uciToMove(uci)
     local a = string.byte("a")
     return {
@@ -69,6 +74,7 @@ local function uciToMove(uci)
     }
 end
 
+---@return NumbfishBook?
 local function loadBook()
     local size = playdate.file.getSize(BOOK_PATH)
     local f = size and playdate.file.open(BOOK_PATH, playdate.file.kFileRead)
@@ -81,6 +87,50 @@ local function loadBook()
     return NF.Book.new(data)
 end
 
+---What the last completed move did (see ChessGame:getLastMove).
+---@class LastMove
+---@field byUser boolean
+---@field captured boolean
+---@field castled boolean
+---@field promoted boolean
+---@field check boolean
+
+---How the computer found its last move (shown in the debug panel).
+---@class LastSearch
+---@field source string "book", "engine", or a fallback description
+---@field move Uci?
+---@field depth integer?
+---@field score integer?
+---@field nodes integer?
+---@field ms integer?
+---@field slices integer?
+
+---{thinking seconds, max depth, description}; see ChessViewModel's levels.
+---@alias Difficulty [number, integer, string?]
+
+---@class SavedChessGame
+---@field version integer
+---@field isUserWhite boolean?
+---@field game SavedNumbfishGame
+
+---@class ChessGame
+---@field game NumbfishGame the rules and the moves so far
+---@field book NumbfishBook? the opening book, if it loaded
+---@field thinkSeconds number
+---@field maxDepth integer
+---@field isUserWhite boolean?
+---@field status GameStatus
+---@field lastMove LastMove?
+---@field lastMoveText string
+---@field lastSearch LastSearch?
+---@field illegalMoveLeavesKingInCheck boolean
+---@field usersMove Move?
+---@field computersMove Move?
+---@field computerThinking boolean
+---@field thinkingSince integer? when the current thinking started (ms)
+---@field gameLoading boolean
+---@field timer _Timer?
+
 class('ChessGame').extends()
 
 function ChessGame:init()
@@ -92,6 +142,7 @@ function ChessGame:init()
     self:resetState(NF.Game.new())
 end
 
+---@param game NumbfishGame
 function ChessGame:resetState(game)
     self.game = game
     self.lastMove = nil
@@ -105,6 +156,9 @@ end
 
 -- The engine needs no warm-up, but newGame keeps the asynchronous interface
 -- (progress, then onDoneCallback on a later frame) the view model expects.
+---@param isUserWhite boolean
+---@param onProgressCallback fun(percent: number)?
+---@param onDoneCallback fun()?
 function ChessGame:newGame(isUserWhite, onProgressCallback, onDoneCallback)
     if self.timer then
         self.timer:remove()
@@ -122,6 +176,9 @@ function ChessGame:newGame(isUserWhite, onProgressCallback, onDoneCallback)
 end
 
 -- returns true if the move was legal and played
+---@param from SquareName "" if nothing was selected
+---@param to SquareName
+---@return boolean played
 function ChessGame:moveUser(from, to)
     printDebug("ChessGame: moveUser() move="..from..to, DEBUG)
     self.lastMove = nil
@@ -145,10 +202,21 @@ function ChessGame:moveUser(from, to)
 end
 
 -- play a legal move on the game and record what it did
+---@param uci Uci a legal move
+---@param byUser boolean
 function ChessGame:playMove(uci, byUser)
     local white = self.game:sideToMove() == NF.WHITE
     local number = self.game:fullmoveNumber()
     local info = self.game:play(uci)
+    if info == nil then
+        -- shouldn't happen (moves are checked or come from the engine), but
+        -- don't let a disagreement between the engine and the rules crash
+        -- the game: log it and play a legal move instead
+        local fallback = self.game:legalMoves()[1]
+        DebugLog.add("ERROR %s isn't legal here; playing %s instead", tostring(uci), tostring(fallback))
+        uci = fallback
+        info = assert(self.game:play(uci))
+    end
     local move = uciToMove(uci)
     if byUser then self.usersMove = move else self.computersMove = move end
     self.lastMove = {
@@ -167,6 +235,7 @@ end
 -- coroutine: the search thinks for THINK_SLICE_MS, then yields so the game
 -- can draw a frame, and continues where it left off on the next resume.
 -- Also records how the move was found in self.lastSearch (debug panel).
+---@return Uci
 function ChessGame:chooseComputerMove()
     if self.book then
         local bookMove = self.book:pickMove(self.game)
@@ -200,6 +269,8 @@ function ChessGame:chooseComputerMove()
     end
 end
 
+---@param onProgressCallback fun(percent: number)?
+---@param onDoneCallback fun()?
 function ChessGame:moveComputer(onProgressCallback, onDoneCallback)
     if self.computerThinking then
         -- already on it (e.g. A pressed while the user's piece was landing)
@@ -251,28 +322,34 @@ function ChessGame:refreshStatus()
     printDebug("ChessGame: status = " .. self.status, DEBUG)
 end
 
+---@return GameStatus
 function ChessGame:getStatus()
     return self.status
 end
 
 -- nil if the last action was not a completed move
+---@return LastMove?
 function ChessGame:getLastMove()
     return self.lastMove
 end
 
+---@return boolean
 function ChessGame:wasIllegalMoveIntoCheck()
     return self.illegalMoveLeavesKingInCheck
 end
 
 -- true when it's the computer's move
+---@return boolean
 function ChessGame:isComputersTurn()
     return (self.game:sideToMove() == NF.WHITE) ~= (self.isUserWhite ~= false)
 end
 
+---@return boolean
 function ChessGame:isGameOver()
     return GAME_OVER_STATUSES[self.status] == true
 end
 
+---@return boolean
 function ChessGame:undoLastTwoMoves()
     if self.game:moveCount() < 2 then
         return false
@@ -285,15 +362,18 @@ function ChessGame:undoLastTwoMoves()
     return true
 end
 
+---@return boolean
 function ChessGame:isGameLoading()
     return self.gameLoading
 end
 
+---@return boolean
 function ChessGame:isComputerThinking()
     return self.computerThinking
 end
 
 -- params = {thinkingSeconds, maxDepth}
+---@param params Difficulty
 function ChessGame:setDifficulty(params)
     self.thinkSeconds = params[1]
     self.maxDepth = params[2]
@@ -301,12 +381,15 @@ function ChessGame:setDifficulty(params)
 end
 
 -- board string with white at the bottom (see game/Board.lua)
+---@return BoardString
 function ChessGame:getBoard()
     return self.game:board()
 end
 
 -- legal destination squares ("e4") for the piece on a square, if it's the
 -- user's turn and the user's piece
+---@param square SquareName
+---@return SquareName[]
 function ChessGame:legalTargets(square)
     if self:isComputersTurn() or self.computerThinking then
         return {}
@@ -315,11 +398,13 @@ function ChessGame:legalTargets(square)
 end
 
 -- the last move as shown in the move list, e.g. "1.e4" or "Nc6"
+---@return string
 function ChessGame:getLastMoveText()
     return self.lastMoveText
 end
 
 -- moves paired by full move, newest first: {{white, black}, ...}
+---@return string[][]
 function ChessGame:getPGNMoves()
     local rows = {}
     for i, san in ipairs(self.game.sanMoves) do
@@ -333,16 +418,19 @@ function ChessGame:getPGNMoves()
 end
 
 -- {fromFile, fromRank, toFile, toRank} of the computer's last move
+---@return Move?
 function ChessGame:getComputersMove()
     return self.computersMove
 end
 
 -- {fromFile, fromRank, toFile, toRank} of the user's last move
+---@return Move?
 function ChessGame:getUsersMove()
     return self.usersMove
 end
 
 -- start from a position (debugging and tests)
+---@param fen string
 function ChessGame:loadFen(fen)
     self:resetState(NF.Game.new(fen))
 end
@@ -372,6 +460,7 @@ function ChessGame:setComputerPromotePawn()
     self:loadFen("7K/8/k7/8/8/8/p7/8 b - - 0 40")
 end
 
+---@return SavedChessGame
 function ChessGame:toSavedTable()
     return {
         version = SAVE_VERSION,
@@ -381,6 +470,8 @@ function ChessGame:toSavedTable()
 end
 
 -- returns false if data isn't a save this version can load
+---@param data any
+---@return boolean loaded
 function ChessGame:initFromSavedTable(data)
     if type(data) ~= "table" or data.version ~= SAVE_VERSION then
         return false

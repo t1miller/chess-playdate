@@ -17,7 +17,7 @@ end
 -- move the cursor to an absolute square and press A
 local function clickSquare(square)
     local file = string.byte(square, 1) - string.byte("a") + 1
-    local rank = tonumber(string.sub(square, 2, 2))
+    local rank = string.byte(square, 2) - string.byte("0")
     local row, col = vm.boardGrid:squareToScreen(file, rank)
     vm.boardGrid.gridview:setSelection(1, row, col)
     vm:gameStateMachine()

@@ -22,6 +22,12 @@
 --
 -- A move is an integer: from * 256 + to.
 
+---An engine move: from * 256 + to, squares numbered 0..119 (see above).
+---@alias EngineMove integer
+
+---Set of board strings already seen in a game (for repetition draws).
+---@alias SearchHistory table<string, boolean>
+
 Numbfish = {}
 local NF = Numbfish
 
@@ -179,10 +185,30 @@ end
 -- wc0/wc1: our castling rights (west/queen side, east/king side);
 -- bc0/bc1: the opponent's (west/king side, east/queen side, as seen after
 -- rotation); ep: en passant square; kp: king passant square (castling).
+---A position from the side to move's point of view (always uppercase).
+---@class NumbfishPosition
+---@field board string 120 characters
+---@field score integer evaluation for the side to move
+---@field wc0 boolean our castling rights (west/queen side)
+---@field wc1 boolean our castling rights (east/king side)
+---@field bc0 boolean the opponent's (as seen after rotation)
+---@field bc1 boolean
+---@field ep integer en passant square, or 0
+---@field kp integer king passant square (castling), or 0
+---@field _key string? cached transposition key
 local Position = {}
 Position.__index = Position
 NF.Position = Position
 
+---@param board string
+---@param score integer
+---@param wc0 boolean
+---@param wc1 boolean
+---@param bc0 boolean
+---@param bc1 boolean
+---@param ep integer
+---@param kp integer
+---@return NumbfishPosition
 function Position.new(board, score, wc0, wc1, bc0, bc1, ep, kp)
     return setmetatable({
         board = board, score = score,
@@ -191,11 +217,13 @@ function Position.new(board, score, wc0, wc1, bc0, bc1, ep, kp)
     }, Position)
 end
 
+---@return NumbfishPosition
 function NF.initialPosition()
     return Position.new(NF.INITIAL_BOARD, 0, true, true, true, true, 0, 0)
 end
 
 -- identity used by the transposition tables (the namedtuple equality in Python)
+---@return string
 function Position:key()
     local k = self._key
     if k == nil then
@@ -207,6 +235,7 @@ function Position:key()
 end
 
 -- pseudo-legal moves in numbfish's generation order
+---@return EngineMove[]
 function Position:genMoves()
     local board = self.board
     local ep, kp = self.ep, self.kp
@@ -252,6 +281,7 @@ function Position:genMoves()
 end
 
 -- rotates the board, preserving en passant
+---@return NumbfishPosition
 function Position:rotate()
     return Position.new(
         swapcase(reverse(self.board)), -self.score,
@@ -261,12 +291,15 @@ function Position:rotate()
 end
 
 -- like rotate, but clears ep and kp
+---@return NumbfishPosition
 function Position:nullmove()
     return Position.new(
         swapcase(reverse(self.board)), -self.score,
         self.bc0, self.bc1, self.wc0, self.wc1, 0, 0)
 end
 
+---@param move EngineMove
+---@return NumbfishPosition
 function Position:move(move)
     local i, j = move // 256, move % 256
     local board = self.board
@@ -308,6 +341,8 @@ function Position:move(move)
 end
 
 -- how much the move changes the evaluation for the side to move
+---@param move EngineMove
+---@return integer
 function Position:value(move)
     local i, j = move // 256, move % 256
     local board = self.board
@@ -345,10 +380,20 @@ end
 -- Search
 ------------------------------------------------------------------------------
 
+---@class NumbfishSearcher
+---@field tpScore table<string, integer[]> {lower, upper} bounds by position, depth and root
+---@field tpScoreSize integer
+---@field tpMove table<string, EngineMove> best (killer) move by position
+---@field tpMoveSize integer
+---@field history SearchHistory
+---@field nodes integer
+---@field onNode fun(nodes: integer)? called at every node
+---@field root NumbfishPosition?
 local Searcher = {}
 Searcher.__index = Searcher
 NF.Searcher = Searcher
 
+---@return NumbfishSearcher
 function Searcher.new()
     return setmetatable({
         tpScore = {}, tpScoreSize = 0,
@@ -395,6 +440,11 @@ NF.canKillKing = isDead
 --[[ returns r where
         s(pos) <= r < gamma    if gamma > s(pos)
         gamma <= r <= s(pos)   if gamma <= s(pos) ]]
+---@param pos NumbfishPosition
+---@param gamma integer
+---@param depth integer
+---@param root boolean
+---@return integer
 function Searcher:bound(pos, gamma, depth, root)
     self.nodes = self.nodes + 1
     if self.onNode then self.onNode(self.nodes) end
@@ -513,6 +563,8 @@ end
 
 -- Start a new search from pos. history: set of board strings seen in the
 -- game (see Searcher.history). Then call searchDepth(1), searchDepth(2), ...
+---@param pos NumbfishPosition
+---@param history SearchHistory?
 function Searcher:startSearch(pos, history)
     self.nodes = 0
     self.history = history or {}
@@ -522,8 +574,11 @@ end
 
 -- one iteration of iterative-deepening MTD-bi search; returns the best
 -- move (or nil) and its score
+---@param depth integer
+---@return EngineMove? move
+---@return integer score
 function Searcher:searchDepth(depth)
-    local pos = self.root
+    local pos = assert(self.root, "call startSearch first")
     local lower, upper = -MATE_UPPER, MATE_UPPER
     while lower < upper - EVAL_ROUGHNESS do
         local gamma = (lower + upper + 1) // 2
@@ -532,7 +587,8 @@ function Searcher:searchDepth(depth)
         if score < gamma then upper = score end
     end
     self:bound(pos, lower, depth, true)
-    local entry = self.tpScore[pos:key() .. "|" .. depth .. "r"]
+    -- the bound() call just above always stores this root entry
+    local entry = assert(self.tpScore[pos:key() .. "|" .. depth .. "r"])
     return self.tpMove[pos:key()], entry[1]
 end
 
@@ -541,6 +597,8 @@ end
 ------------------------------------------------------------------------------
 
 -- "e4" -> square index, from white's point of view
+---@param name SquareName
+---@return integer square
 function NF.parseSquare(name)
     local file = byte(name, 1) - byte("a")
     local rank = byte(name, 2) - byte("1")
@@ -548,12 +606,21 @@ function NF.parseSquare(name)
 end
 
 -- square index -> "e4", from white's point of view
+---@param i integer
+---@return SquareName
 function NF.renderSquare(i)
     local rank = (i - A1) // 10
     local file = (i - A1) % 10
     return string.char(file + byte("a")) .. tostring(-rank + 1)
 end
 
+---@param move EngineMove
+---@return integer
 function NF.moveFrom(move) return move // 256 end
+---@param move EngineMove
+---@return integer
 function NF.moveTo(move) return move % 256 end
+---@param from integer
+---@param to integer
+---@return EngineMove
 function NF.makeMove(from, to) return from * 256 + to end

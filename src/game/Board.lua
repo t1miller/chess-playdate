@@ -11,23 +11,54 @@
 --   RNBQKBNR\n
 -- Uppercase is white, lowercase is black, "." is an empty square.
 
+---8 lines of 8 piece characters, each followed by "\n", rank 8 first,
+---white uppercase, "." for empty squares (absolute: white at the bottom).
+---@alias BoardString string
+
+---A square in algebraic notation, e.g. "e4".
+---@alias SquareName string
+
+---A move in coordinate notation, e.g. "e2e4", "e1g1" (castling),
+---"a7a8n" (promotion).
+---@alias Uci string
+
+---A move as absolute squares.
+---@class Move
+---@field fromFile integer 1..8 = a..h
+---@field fromRank integer 1..8
+---@field toFile integer
+---@field toRank integer
+
+---Piece character -> how many are missing (negative after promotions).
+---@alias PieceCounts table<string, integer>
+
 Board = {}
 
 Board.FILES = { "a", "b", "c", "d", "e", "f", "g", "h" }
 Board.EMPTY = "."
 
 -- "e4" for file 5, rank 4
+---@param file integer
+---@param rank integer
+---@return SquareName
 function Board.squareName(file, rank)
     return Board.FILES[file] .. tostring(rank)
 end
 
 -- the piece character at a square
+---@param boardStr BoardString
+---@param file integer
+---@param rank integer
+---@return string piece e.g. "K", "p", or Board.EMPTY
 function Board.pieceAt(boardStr, file, rank)
     local idx = (8 - rank) * 9 + file
     return string.sub(boardStr, idx, idx)
 end
 
 -- the engine numbers squares 0..63 from a1 (0) to h8 (63)
+---@param square number
+---@return integer file
+---@return integer rank
 function Board.squareIndexToFileRank(square)
     -- math.floor keeps the results integers even if the engine hands us a float
     return math.floor(square % 8) + 1, math.floor(square / 8) + 1
@@ -35,6 +66,11 @@ end
 
 -- true if the move takes a pawn to the last rank (boardBefore is the
 -- board before the move was played)
+---@param boardBefore BoardString
+---@param fromFile integer
+---@param fromRank integer
+---@param toRank integer
+---@return boolean
 function Board.isPromotion(boardBefore, fromFile, fromRank, toRank)
     local piece = Board.pieceAt(boardBefore, fromFile, fromRank)
     return (piece == "P" and toRank == 8) or (piece == "p" and toRank == 1)
@@ -43,6 +79,8 @@ end
 -- how many of each piece are missing from the board compared with the
 -- starting set, e.g. {p = 1, N = 0, ...}. Negative after a promotion
 -- (e.g. Q = -1 for a second white queen).
+---@param boardStr BoardString
+---@return PieceCounts
 function Board.missingPieces(boardStr)
     local counts = {
         p = 8, P = 8, n = 2, N = 2, b = 2, B = 2,
@@ -55,6 +93,8 @@ function Board.missingPieces(boardStr)
 end
 
 -- the board turned 180 degrees, i.e. as seen from black's side
+---@param boardStr BoardString
+---@return BoardString
 function Board.rotate(boardStr)
     local rows = {}
     for row in string.gmatch(boardStr, "[^\n]+") do

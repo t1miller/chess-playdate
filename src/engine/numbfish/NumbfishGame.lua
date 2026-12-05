@@ -18,6 +18,34 @@ local PST = NF.PST
 local sub, byte = string.sub, string.byte
 local canKillKing = NF.canKillKing
 
+---What a move did, returned by NumbfishGame:play.
+---@class MoveInfo
+---@field uci Uci
+---@field san string standard algebraic notation, e.g. "Nf3", "exd5+", "O-O"
+---@field piece string the moving piece, uppercase
+---@field captured boolean
+---@field castled boolean
+---@field promoted boolean
+---@field enPassant boolean
+---@field check boolean
+
+---@class GameState
+---@field pos NumbfishPosition
+---@field halfmoveClock integer
+---@field fullmoveNumber integer
+---@field key string repetition key
+
+---@class SavedNumbfishGame
+---@field startFen string
+---@field moves Uci[]
+
+---The rules of a chess game (legal moves, status, notation, undo, saving).
+---@class NumbfishGame
+---@field startFen string
+---@field states GameState[] one per position, the current one last
+---@field moves Uci[]
+---@field sanMoves string[]
+---@field moveInfo MoveInfo[]
 local Game = {}
 Game.__index = Game
 NF.Game = Game
@@ -97,6 +125,8 @@ local function repetitionKey(pos)
 end
 
 -- Start a game from a FEN (defaults to the standard starting position).
+---@param fen string? defaults to the standard start
+---@return NumbfishGame
 function Game.new(fen)
     fen = fen or NF.FEN_INITIAL
     local self = setmetatable({}, Game)
@@ -117,17 +147,20 @@ function Game.new(fen)
     return self
 end
 
+---@return NumbfishPosition
 function Game:position()
     return self.states[#self.states].pos
 end
 
 -- NF.WHITE ("w") or NF.BLACK ("b")
+---@return "w"|"b"
 function Game:sideToMove()
     return NF.colorOf(self:position())
 end
 
 -- FEN of the current position. Like python-chess, the en passant square
 -- is only written when an en passant capture is legal.
+---@return string
 function Game:fen()
     local s = self.states[#self.states]
     local pos = s.pos
@@ -139,6 +172,7 @@ end
 
 -- the board from white's point of view, as 8 lines of 8 characters each
 -- followed by "\n", rank 8 first ("." for empty squares)
+---@return BoardString
 function Game:board()
     local pos = self:position()
     if NF.colorOf(pos) == NF.BLACK then
@@ -149,12 +183,14 @@ function Game:board()
     return table.concat(rows, "\n") .. "\n"
 end
 
+---@return boolean
 function Game:isInCheck()
     return inCheck(self:position())
 end
 
 -- legal moves in coordinate notation; promotions are listed once, as a
 -- queen ("a7a8q"); play() also accepts "a7a8r", "a7a8b" and "a7a8n"
+---@return Uci[]
 function Game:legalMoves()
     local pos = self:position()
     local result = {}
@@ -167,6 +203,8 @@ function Game:legalMoves()
 end
 
 -- legal destination squares ("e4") for the piece on a square ("e2")
+---@param fromSquare SquareName
+---@return SquareName[]
 function Game:legalTargets(fromSquare)
     local targets = {}
     for _, uci in ipairs(self:legalMoves()) do
@@ -215,6 +253,7 @@ local function isInsufficientMaterial(board)
     return bishops == minors and (bishopsOnLight == 0 or bishopsOnDark == 0)
 end
 
+---@return string one of NF.STATUS
 function Game:status()
     local s = self.states[#self.states]
     if not hasLegalMove(s.pos) then
@@ -236,6 +275,7 @@ function Game:status()
     return NF.STATUS.PLAYING
 end
 
+---@return boolean
 function Game:isOver()
     return self:status() ~= NF.STATUS.PLAYING
 end
@@ -295,6 +335,8 @@ NF.MOVE_CHECK = {
 }
 
 -- whether a move (coordinate notation) is legal, and if not, why
+---@param uci Uci
+---@return string one of NF.MOVE_CHECK
 function Game:checkMove(uci)
     local pos = self:position()
     local m = findMove(pos, uci)
@@ -311,6 +353,8 @@ end
 legal, otherwise a table describing it:
     { uci, san, captured, castled, promoted, enPassant, check, piece }
 piece is the moving piece as an uppercase letter. ]]
+---@param uci Uci
+---@return MoveInfo?
 function Game:play(uci)
     local s = self.states[#self.states]
     local pos = s.pos
@@ -362,6 +406,7 @@ function Game:play(uci)
 end
 
 -- take back the last move; returns false if there is none
+---@return boolean
 function Game:undo()
     if #self.moves == 0 then
         return false
@@ -373,16 +418,19 @@ function Game:undo()
     return true
 end
 
+---@return integer
 function Game:moveCount()
     return #self.moves
 end
 
 -- the fullmove number of the position to move ("1" for white's first move)
+---@return integer
 function Game:fullmoveNumber()
     return self.states[#self.states].fullmoveNumber
 end
 
 -- board strings of every position so far, for the engine's repetition check
+---@return SearchHistory
 function Game:searchHistory()
     local history = {}
     for _, s in ipairs(self.states) do
@@ -392,6 +440,7 @@ function Game:searchHistory()
 end
 
 -- a plain table that can be written to disk and restored with fromSavedTable
+---@return SavedNumbfishGame
 function Game:toSavedTable()
     local moves = {}
     for k, uci in ipairs(self.moves) do moves[k] = uci end
@@ -399,6 +448,8 @@ function Game:toSavedTable()
 end
 
 -- rebuild a game by replaying its moves; nil if the data is invalid
+---@param data any
+---@return NumbfishGame?
 function Game.fromSavedTable(data)
     if type(data) ~= "table" or type(data.moves) ~= "table" then
         return nil

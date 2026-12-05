@@ -13,12 +13,16 @@ NF.FEN_INITIAL = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
 
 -- Numbfish positions don't store the color to move, but a rotated board
 -- starts with "\n" where an unrotated one starts with " ".
+---@param pos NumbfishPosition
+---@return "w"|"b"
 function NF.colorOf(pos)
     return sub(pos.board, 1, 1) == "\n" and NF.BLACK or NF.WHITE
 end
 
 -- Parses the board, color, castling and en passant fields of a FEN.
 -- (Move counters are the game's business; see NumbfishGame.lua.)
+---@param fen string
+---@return NumbfishPosition
 function NF.parseFEN(fen)
     local boardField, color, castling, enpas = fen:match("^(%S+)%s+(%S+)%s+(%S+)%s+(%S+)")
     assert(boardField, "bad FEN: " .. tostring(fen))
@@ -53,6 +57,10 @@ function NF.parseFEN(fen)
 end
 
 -- FEN for a position; halfmove and fullmove counters default to 0 and 1
+---@param pos NumbfishPosition
+---@param halfmoveClock integer?
+---@param fullmoveNumber integer?
+---@return string
 function NF.renderFEN(pos, halfmoveClock, fullmoveNumber)
     local color = NF.colorOf(pos)
     if color == NF.BLACK then
@@ -72,6 +80,9 @@ end
 
 -- move in coordinate notation ("e2e4", "a7a8q"), from the board's actual
 -- orientation. Numbfish always promotes to a queen.
+---@param pos NumbfishPosition
+---@param move EngineMove
+---@return Uci
 function NF.moveToUci(pos, move)
     local i, j = NF.moveFrom(move), NF.moveTo(move)
     local promo = (A8 <= j and j <= H8 and sub(pos.board, i + 1, i + 1) == "P") and "q" or ""
@@ -82,6 +93,9 @@ function NF.moveToUci(pos, move)
 end
 
 -- "e2e4" (any promotion suffix is ignored here) -> move for pos
+---@param pos NumbfishPosition
+---@param uci Uci
+---@return EngineMove
 function NF.uciToMove(pos, uci)
     local i, j = NF.parseSquare(sub(uci, 1, 2)), NF.parseSquare(sub(uci, 3, 4))
     if NF.colorOf(pos) == NF.BLACK then

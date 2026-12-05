@@ -216,12 +216,22 @@ local RANDOM = {
 local function rhi(k) return RANDOM[2 * k + 1] & MASK32 end
 local function rlo(k) return RANDOM[2 * k + 2] & MASK32 end
 
+---@class BookMove
+---@field uci Uci
+---@field weight integer
+
+---A Polyglot opening book.
+---@class NumbfishBook
+---@field data string the whole .bin file
+---@field count integer number of 16-byte entries
 local Book = {}
 Book.__index = Book
 NF.Book = Book
 
 -- data: the whole .bin file as a string (16-byte big-endian entries,
 -- sorted by key)
+---@param data string
+---@return NumbfishBook
 function Book.new(data)
     assert(#data % 16 == 0, "not a polyglot book")
     return setmetatable({ data = data, count = #data // 16 }, Book)
@@ -232,6 +242,9 @@ local KIND = { p = 0, P = 1, n = 2, N = 3, b = 4, B = 5, r = 6, R = 7, q = 8, Q 
 
 -- Polyglot key of a FEN, as hi, lo. The en passant file is hashed only if
 -- a pawn of the side to move stands ready to capture (legality aside).
+---@param fen string
+---@return integer hi
+---@return integer lo
 function Book.keyForFen(fen)
     local placement, color, castling, ep = fen:match("^(%S+)%s+(%S+)%s+(%S+)%s+(%S+)")
     local hi, lo = 0, 0
@@ -309,6 +322,8 @@ end
 
 -- book moves for the game's current position: list of {uci, weight},
 -- in book order (best first). Moves that aren't legal are left out.
+---@param game NumbfishGame
+---@return BookMove[]
 function Book:movesFor(game)
     local pos = game:position()
     -- the book hashes the raw en passant square (see keyForFen)
@@ -342,6 +357,9 @@ end
 -- Pick a book move at random, weighted by the book's weights (like
 -- python-chess's choice()). random(n) must return an integer in 1..n;
 -- defaults to math.random. Returns nil when the position isn't in the book.
+---@param game NumbfishGame
+---@param random (fun(n: integer): integer)?
+---@return Uci?
 function Book:pickMove(game, random)
     random = random or math.random
     local moves = self:movesFor(game)

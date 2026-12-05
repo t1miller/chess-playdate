@@ -23,7 +23,8 @@
     "package": "disable"
   },
   "workspace.library": [
-    "/Users/trentonrobison/Developer/playdate-luacats"
+    "/Users/trentonrobison/Developer/playdate-luacats",
+    ".luals/meta"
   ],
   "workspace.checkThirdParty": false,
   "workspace.preloadFileSize": 1000,
@@ -36,8 +37,7 @@
     "Source"
   ],
   "diagnostics.globals": [
-    "import",
-    "ethereal"
+    "import"
   ],
   "diagnostics.disable": [
     "lowercase-global"

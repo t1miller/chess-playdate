@@ -314,7 +314,7 @@ function BoardGrid:drawAvailableMoves(row, col)
 	local targets = self.moveHintProvider(Board.squareName(self:screenToSquare(row, col)))
 	for _, target in ipairs(targets) do
 		local file = string.byte(target, 1) - string.byte("a") + 1
-		local rank = tonumber(target:sub(2, 2))
+		local rank = string.byte(target, 2) - string.byte("0")
 		local r, c = self:squareToScreen(file, rank)
 		local x, y = self:calculateXYfromRowCol(r, c)
 
