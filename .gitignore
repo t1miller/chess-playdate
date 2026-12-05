@@ -1,3 +1,10 @@
 .vscode
 
 *.pdx
+# C build products
+build/
+src/pdex.dylib
+src/pdex.so
+src/pdex.dll
+src/pdex.bin
+src/pdex.elf

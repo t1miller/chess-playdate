@@ -47,6 +47,20 @@ for f in tests/fixtures/*.lua; do
 done
 sed -i '' -e "s/^bundleID=.*/bundleID=$BUNDLE_ID/" -e "s/^name=.*/name=Chess Tests/" "$WORK/src/pdxinfo"
 
+# the C engine (c/) as a Simulator library, next to the Lua code
+if ! make -s simulator_bin > "$WORK/make.log" 2>&1; then
+    echo "C BUILD FAILED"
+    grep -E "error" "$WORK/make.log" | head -20
+    exit 1
+fi
+cp build/pdex.dylib "$WORK/src/"
+
+# fixtures that aren't Lua (e.g. Ethereal's reference results) as Lua strings
+for f in tests/fixtures/*.txt; do
+    name=$(basename "$f" .txt)
+    { echo "SIM_FIXTURES = SIM_FIXTURES or {}"; printf 'SIM_FIXTURES["%s"] = [==[\n' "$name"; cat "$f"; echo "]==]"; } > "$WORK/src/simtests/fixtures/$name.lua"
+done
+
 # no -k: data files like the opening book must be copied into the build
 if ! "$PDC" "$WORK/src" "$WORK/ChessTests.pdx" > "$WORK/pdc.log" 2>&1; then
     echo "BUILD FAILED"
