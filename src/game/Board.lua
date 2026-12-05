@@ -45,6 +45,14 @@ function Board.squareName(file, rank)
     return Board.FILES[file] .. tostring(rank)
 end
 
+-- file 5, rank 4 for "e4"
+---@param square SquareName
+---@return integer file
+---@return integer rank
+function Board.fileRankOf(square)
+    return string.byte(square, 1) - string.byte("a") + 1, string.byte(square, 2) - string.byte("0")
+end
+
 -- the piece character at a square
 ---@param boardStr BoardString
 ---@param file integer

@@ -58,6 +58,9 @@ local USER_MOVE_LANDS_MS <const> = 300
 ---@field turnWatchdog _Timer
 ---@field isGameReady boolean
 ---@field difficultyMenuItem _MenuItem?
+---@field inputHandler table<string, function> the board's button handlers
+---@field bPressed boolean B went down while the board had input
+---@field bHeld boolean B has been held long enough to open the debug panel
 
 class('ChessViewModel').extends()
 
@@ -98,6 +101,15 @@ function ChessViewModel:init()
     -- move hints show where the selected piece can legally go
     self.boardGrid:setMoveHintProvider(function(square)
         return self.chessGame:legalTargets(square)
+    end)
+    -- "smart jumps": the d-pad cursor hops between the user's movable
+    -- pieces, or the selected piece's legal targets
+    self.boardGrid:setCursorCandidateProvider(function()
+        local selected = self.boardGrid:getSelected()
+        if selected then
+            return self.chessGame:legalTargets(selected)
+        end
+        return self.chessGame:movablePieces()
     end)
 
     -- B opens the debug panel (see ui/DebugPanel.lua)
@@ -318,9 +330,10 @@ function ChessViewModel:getComputersMove()
     )
 end
 
+---@param from SquareName
+---@param to SquareName
 ---@return boolean moved
-function ChessViewModel:getUsersMove()
-    local from, to = self.boardGrid:clickCell()
+function ChessViewModel:getUsersMove(from, to)
     local result = self.chessGame:moveUser(from, to)
     if not result then
         return false
@@ -345,17 +358,63 @@ function ChessViewModel:getUsersMove()
     return true
 end
 
+-- A pressed on the user's turn: pick up the piece under the cursor, or
+-- move the picked-up piece to the cursor if that's one of its targets
 function ChessViewModel:gameStateMachine()
     -- moves are always made from the current position
     if self.history:viewLatest() then
         self:refreshViews()
     end
 
-    local didMove = self:getUsersMove()
-    playSoundForGame(self.chessGame)
-    if not didMove then
+    local square = self.boardGrid:getCursorSquare()
+    local selected = self.boardGrid:getSelected()
+    if selected then
+        for _, target in ipairs(self.chessGame:legalTargets(selected)) do
+            if target == square then
+                self.boardGrid:clearSelection()
+                self:getUsersMove(selected, square)
+                playSoundForGame(self.chessGame)
+                return
+            end
+        end
+    end
+    if #self.chessGame:legalTargets(square) > 0 then
+        self.boardGrid:select(square)
+    end
+end
+
+-- B tapped: put down the selected piece, or ask for a hint
+function ChessViewModel:pressB()
+    if self.boardGrid:getSelected() then
+        self.boardGrid:clearSelection()
         return
     end
+    self:showHint()
+end
+
+-- ask the engine for a move suggestion; when it's ready, the piece is
+-- picked up and the cursor put on its destination, so A plays it
+function ChessViewModel:showHint()
+    if self.chessGame:isThinking() then
+        self.toast:show("Still thinking.", 30)
+        return
+    end
+    if self.chessGame:isComputersTurn() or self.chessGame:isGameOver() or not self.isGameReady then
+        return
+    end
+    if self.history:viewLatest() then
+        self:refreshViews()
+    end
+    local gameNumber = self.gameNumber
+    self.progressBar:show()
+    self.chessGame:findHint(function(uci)
+        self.progressBar:hide()
+        if gameNumber ~= self.gameNumber or uci == nil then return end
+        local from, to = uci:sub(1, 2), uci:sub(3, 4)
+        self.boardGrid:select(from)
+        self.boardGrid:setCursorSquare(to)
+        self.toast:show("Hint: " .. (self.chessGame:describeMove(uci) or uci), 60)
+    end)
 end
 
 -- undo last 2 moves
@@ -371,7 +430,7 @@ function ChessViewModel:undoMove()
             self.history:reset(self.chessGame:getBoard())
             usersMove = nil
         end
-        self.boardGrid:clearAvailableMoves()
+        self.boardGrid:clearSelection()
         self:refreshViews(usersMove, true)
     else
         self.toast:show("Nothing to undo.",50)
@@ -450,6 +509,11 @@ function ChessViewModel:setupInputHandler()
                 self.toast:show("Wait for computers move.",30)
                 return
             end
+
+            if self.chessGame:isThinking() then
+                self.toast:show("Thinking of a hint.", 30)
+                return
+            end
         
             if self.chessGame:isGameLoading() then
                 self.toast:show("Wait for game to load.",30)
@@ -473,8 +537,26 @@ function ChessViewModel:setupInputHandler()
             self:gameStateMachine()
 		end,
 
+        -- tap B: put the piece down, or get a hint; hold B: debug panel
         BButtonDown = function ()
-            self.debugPanel:toggle()
+            self.bPressed = true
+            self.bHeld = false
+        end,
+
+        BButtonHeld = function ()
+            if self.bPressed then
+                self.bHeld = true
+                self.debugPanel:toggle()
+            end
+        end,
+
+        BButtonUp = function ()
+            -- only a press that started here (not the one that closed a
+            -- dialog or the debug panel) counts
+            if self.bPressed and not self.bHeld then
+                self:pressB()
+            end
+            self.bPressed = false
         end,
 
         cranked = function (change, acceleratedChange)
@@ -483,7 +565,7 @@ function ChessViewModel:setupInputHandler()
                 return
             end
 
-            if self.chessGame:isComputerThinking() then
+            if self.chessGame:isThinking() then
                 self.toast:show("Wait for computers move.",30)
                 return
             end
@@ -491,6 +573,8 @@ function ChessViewModel:setupInputHandler()
             self:cranked()
         end
 	}
+    -- kept so tests can press buttons the way the player does
+    self.inputHandler = chessViewModelInputHandler
     playdate.inputHandlers.push(chessViewModelInputHandler)
 end
 
@@ -512,7 +596,7 @@ function ChessViewModel:setupMenu()
     end)
 
     menu:addMenuItem("undo move", function()
-        if self.chessGame:isComputerThinking() then
+        if self.chessGame:isThinking() then
             self.toast:show("Wait for computers move.",30)
             return
         end

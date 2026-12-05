@@ -302,3 +302,89 @@ SimTest.add("app: computer still replies if the board is cranked during the move
         SimTest.expect(not DebugLog.lines[i]:find("stuck", 1, true), "no stuck turn: " .. DebugLog.lines[i])
     end
 end)
+
+-- press a button through the view model's real input handler
+local function press(button)
+    vm.inputHandler[button .. "ButtonDown"]()
+    if vm.inputHandler[button .. "ButtonUp"] then vm.inputHandler[button .. "ButtonUp"]() end
+end
+
+SimTest.add("app: smart cursor jumps between movable pieces and targets", function()
+    startAppGame(true)
+    vm.boardGrid:setCursorSquare("e2")
+    vm.boardGrid:moveCursor(0, 1)                 -- right
+    SimTest.expectEq(vm.boardGrid:getCursorSquare(), "f2", "right: next movable piece")
+    vm.boardGrid:moveCursor(1, 0)                 -- down
+    SimTest.expectEq(vm.boardGrid:getCursorSquare(), "g1", "down: the knight below")
+    press("A")
+    SimTest.expectEq(vm.boardGrid:getSelected(), "g1", "A picks up the knight")
+    vm.boardGrid:moveCursor(-1, 0)                -- up
+    local target = vm.boardGrid:getCursorSquare()
+    SimTest.expect(target == "f3" or target == "h3", "up: jumps to a knight target, got " .. target)
+    vm.boardGrid:moveCursor(0, 1)                 -- right
+    SimTest.expectEq(vm.boardGrid:getCursorSquare(), "h3", "right: the other target")
+    vm.boardGrid:moveCursor(0, 1)
+    SimTest.expectEq(vm.boardGrid:getCursorSquare(), "h3", "no target further right")
+    press("B")
+    SimTest.expectEq(vm.boardGrid:getSelected(), nil, "B puts the knight down")
+    SimTest.expectEq(vm.history:length(), 0, "nothing moved")
+
+    vm.boardGrid:setCursorSquare("g1")
+    press("A")
+    vm.boardGrid:moveCursor(0, -1)                -- left
+    SimTest.expectEq(vm.boardGrid:getCursorSquare(), "f3", "left: f3")
+    press("A")
+    SimTest.expectEq(vm.boardGrid:getSelected(), nil, "selection cleared after moving")
+    SimTest.expectEq(Board.pieceAt(vm.chessGame:getBoard(), 6, 3), "N", "knight on f3")
+    waitForComputerReply()
+end)
+
+SimTest.add("app: A on a piece that can't move does nothing", function()
+    startAppGame(true)
+    vm.boardGrid:setCursorSquare("e1")            -- the king is boxed in
+    press("A")
+    SimTest.expectEq(vm.boardGrid:getSelected(), nil, "no selection")
+    vm.boardGrid:setCursorSquare("e4")            -- an empty square
+    press("A")
+    SimTest.expectEq(vm.boardGrid:getSelected(), nil, "still none")
+end)
+
+SimTest.add("app: B with nothing selected gives a hint that A plays", function()
+    startAppGame(true)
+    press("B")
+    -- (at the start the hint comes from the opening book, so it can be
+    -- ready at once; the next test covers a hint the engine thinks about)
+    SimTest.waitUntil(function() return vm.boardGrid:getSelected() ~= nil end, 10, "hint")
+    local hint = assert(vm.chessGame.hint, "a hint was found")
+    SimTest.expectEq(vm.boardGrid:getSelected(), hint:sub(1, 2), "hint's piece is picked up")
+    SimTest.expectEq(vm.boardGrid:getCursorSquare(), hint:sub(3, 4), "cursor on the hint's target")
+    press("A")
+    SimTest.expectEq(vm.chessGame.game.moves[1], hint:sub(1, 4), "A plays the hint")
+    waitForComputerReply()
+end)
+
+SimTest.add("app: holding B opens the debug panel; a tap doesn't", function()
+    startAppGame(true)
+    vm.inputHandler.BButtonDown()
+    vm.inputHandler.BButtonHeld()
+    SimTest.expect(vm.debugPanel:isShowing(), "held B opens the panel")
+    vm.debugPanel:hide()
+    vm.inputHandler.BButtonUp()
+    SimTest.expect(not vm.chessGame:isThinking(), "releasing a held B doesn't ask for a hint")
+    -- the B release after the panel closes with its own B press is ignored
+    vm.inputHandler.BButtonUp()
+    SimTest.expect(not vm.chessGame:isThinking(), "a stray release doesn't either")
+end)
+
+SimTest.add("app: a hint from the engine blocks moves while it thinks", function()
+    startAppGame(true)
+    vm:loadPosition("r1b2rk1/2q1b1pp/p2ppn2/1p6/3QP3/1BN1B3/PPP3PP/R4RK1 w - - 0 1")
+    press("B")
+    SimTest.expect(vm.chessGame:isThinking(), "the engine is working on a hint")
+    SimTest.expect(not vm.chessGame:moveUser("a2", "a3"), "no moves while it thinks")
+    press("A")                                       -- shows "thinking", does nothing
+    SimTest.expectEq(vm.chessGame.game:moveCount(), 0, "nothing played")
+    SimTest.waitUntil(function() return not vm.chessGame:isThinking() end, 10, "hint")
+    local hint = assert(vm.chessGame.hint, "a hint was found")
+    SimTest.expectEq(vm.boardGrid:getSelected(), hint:sub(1, 2), "hint's piece is picked up")
+end)

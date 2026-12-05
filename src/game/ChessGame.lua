@@ -28,6 +28,9 @@ local NF <const> = Numbfish
 local now <const> = playdate.getCurrentTimeMilliseconds
 
 local BOOK_PATH <const> = "engine/numbfish/books/Perfect2021.bin"
+-- how long the engine thinks about a hint
+local HINT_SECONDS <const> = 2
+
 -- Ethereal's transposition table size
 local HASH_MEGABYTES <const> = 2
 -- How long the engine thinks per frame before the game draws again. On the
@@ -127,6 +130,9 @@ end
 ---@field usersMove Move?
 ---@field computersMove Move?
 ---@field computerThinking boolean
+---@field hintThinking boolean a hint is being worked out
+---@field hintTimer _Timer?
+---@field hint Uci? the last hint found
 ---@field thinkingSince integer? when the current thinking started (ms)
 ---@field gameLoading boolean
 ---@field timer _Timer?
@@ -145,6 +151,12 @@ end
 ---@param game NumbfishGame
 function ChessGame:resetState(game)
     self.game = game
+    if self.hintTimer then
+        self.hintTimer:remove()
+        self.hintTimer = nil
+    end
+    self.hintThinking = false
+    self.hint = nil
     self.lastMove = nil
     self.lastMoveText = ""
     self.illegalMoveLeavesKingInCheck = false
@@ -187,7 +199,7 @@ function ChessGame:moveUser(from, to)
         return false
     end
     -- the user only moves their own pieces, on their own turn
-    if self:isComputersTurn() or self.computerThinking then
+    if self:isComputersTurn() or self:isThinking() then
         return false
     end
     local uci = from .. to
@@ -230,10 +242,39 @@ function ChessGame:playMove(uci, byUser)
     self:refreshStatus()
 end
 
+-- Search with Ethereal for the side to move, thinking THINK_SLICE_MS per
+-- frame: call from inside a coroutine; it yields between slices and
+-- continues where it left off. Returns the move (nil if the search failed)
+-- and how it was found.
+---@param timeLimitMs integer
+---@param depth integer
+---@return Uci?
+---@return LastSearch
+function ChessGame:engineSearch(timeLimitMs, depth)
+    local moves = table.concat(self.game.moves, " ")
+    if not ethereal.startSearch(self.game.startFen, moves, timeLimitMs, depth) then
+        DebugLog.add("ERROR engine search didn't start (%d moves)", #self.game.moves)
+        return nil, { source = "fallback (search didn't start)" }
+    end
+    local slices = 0
+    while true do
+        local move, d, score, nodes, ms = ethereal.stepSearch(THINK_SLICE_MS)
+        slices += 1
+        if move ~= false then
+            if move == nil then
+                DebugLog.add("ERROR engine returned no move")
+            end
+            return move, {
+                source = move and "engine" or "fallback (no result)",
+                move = move, depth = d, score = score, nodes = nodes, ms = ms, slices = slices,
+            }
+        end
+        coroutine.yield()
+    end
+end
+
 -- The computer's move: from the opening book if possible, otherwise
--- Ethereal's best move within the time and depth limits. Runs inside a
--- coroutine: the search thinks for THINK_SLICE_MS, then yields so the game
--- can draw a frame, and continues where it left off on the next resume.
+-- Ethereal's best move within the time and depth limits.
 -- Also records how the move was found in self.lastSearch (debug panel).
 ---@return Uci
 function ChessGame:chooseComputerMove()
@@ -244,33 +285,76 @@ function ChessGame:chooseComputerMove()
             return bookMove
         end
     end
-    local moves = table.concat(self.game.moves, " ")
-    local timeLimit = math.floor(self.thinkSeconds * 1000)
-    if not ethereal.startSearch(self.game.startFen, moves, timeLimit, self.maxDepth) then
-        DebugLog.add("ERROR engine search didn't start (%d moves)", #self.game.moves)
-        self.lastSearch = { source = "fallback (search didn't start)" }
-        return self.game:legalMoves()[1]
-    end
-    local slices = 0
-    while true do
-        local move, depth, score, nodes, ms = ethereal.stepSearch(THINK_SLICE_MS)
-        slices += 1
-        if move ~= false then
-            self.lastSearch = {
-                source = move and "engine" or "fallback (no result)",
-                move = move, depth = depth, score = score, nodes = nodes, ms = ms, slices = slices,
-            }
-            if move == nil then
-                DebugLog.add("ERROR engine returned no move")
-            end
-            return move or self.game:legalMoves()[1]
-        end
-        coroutine.yield()
-    end
+    local move, info = self:engineSearch(math.floor(self.thinkSeconds * 1000), self.maxDepth)
+    self.lastSearch = info
+    return move or self.game:legalMoves()[1]
 end
 
----@param onProgressCallback fun(percent: number)?
----@param onDoneCallback fun()?
+-- Work out a suggested move for the user (book move, else ~2 s of the
+-- engine), a slice per frame. onDone(uci) gets nil if there is none.
+-- Returns false if a hint can't be looked for now (not the user's turn,
+-- already thinking, or the game is over).
+---@param onDone fun(uci: Uci?)
+---@return boolean started
+function ChessGame:findHint(onDone)
+    if self:isThinking() or self:isComputersTurn() or self:isGameOver() then
+        return false
+    end
+    self.hintThinking = true
+    self.hint = nil
+    local thinking = coroutine.create(function()
+        local bookMove = self.book and self.book:pickMove(self.game)
+        if bookMove then
+            self.hint = bookMove
+        else
+            self.hint = self:engineSearch(HINT_SECONDS * 1000, 64)
+        end
+        DebugLog.add("hint %s", tostring(self.hint))
+    end)
+    self.hintTimer = longRunningTask(thinking, HINT_SECONDS, 10, nil, function()
+        -- still "thinking" until the hint is handed over, so nothing can
+        -- happen on the board in between
+        self.hintTimer = nil
+        self.hintThinking = false
+        onDone(self.hint)
+    end)
+    return true
+end
+
+-- the move in standard notation, e.g. "Nf3" (nil if it isn't legal)
+---@param uci Uci
+---@return string?
+function ChessGame:describeMove(uci)
+    local info = self.game:play(uci)
+    if info == nil then return nil end
+    self.game:undo()
+    return info.san
+end
+
+-- squares of the user's pieces that have a legal move (none when it isn't
+-- the user's turn)
+---@return SquareName[]
+function ChessGame:movablePieces()
+    if self:isThinking() or self:isComputersTurn() or self:isGameOver() then
+        return {}
+    end
+    local seen, squares = {}, {}
+    for _, uci in ipairs(self.game:legalMoves()) do
+        local from = uci:sub(1, 2)
+        if not seen[from] then
+            seen[from] = true
+            squares[#squares + 1] = from
+        end
+    end
+    return squares
+end
+
+-- true while the computer's move or a hint is being worked out
+---@return boolean
+function ChessGame:isThinking()
+    return self.computerThinking or self.hintThinking
+end
+
 function ChessGame:moveComputer(onProgressCallback, onDoneCallback)
     if self.computerThinking then
         -- already on it (e.g. A pressed while the user's piece was landing)
@@ -391,7 +475,7 @@ end
 ---@param square SquareName
 ---@return SquareName[]
 function ChessGame:legalTargets(square)
-    if self:isComputersTurn() or self.computerThinking then
+    if self:isComputersTurn() or self:isThinking() then
         return {}
     end
     return self.game:legalTargets(square)

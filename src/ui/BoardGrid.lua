@@ -7,6 +7,7 @@ import "CoreLibs/ui"
 import 'helper/Utils'
 import 'helper/ImageCache'
 import 'game/Board'
+import 'game/Cursor'
 import 'ui/Shape'
 import 'ui/Piece'
 
@@ -30,7 +31,7 @@ local SELECT_SQUARE_Z <const> = -965
 ---@class BoardGrid
 ---@field isUserWhite boolean the board is shown from the user's side
 ---@field board BoardString? the position being shown
----@field clicked [integer, integer, SquareName, string][] the last two clicked cells: row, col, square, piece
+---@field selectedSquare SquareName? the piece the player picked up, if any
 ---@field emptySquare string
 ---@field piecesSprites PieceSlot[][] [row][col]
 ---@field rankAndFileSprites _Sprite[]
@@ -38,6 +39,7 @@ local SELECT_SQUARE_Z <const> = -965
 ---@field animateFromXY [integer, integer]? where the moved piece starts, while drawing
 ---@field animationDoneCallback fun()?
 ---@field moveHintProvider (fun(square: SquareName): SquareName[])?
+---@field cursorCandidateProvider (fun(): SquareName[])?
 ---@field availableMovesSprites Shape[]
 ---@field selectedSquareSprite Shape
 ---@field clickedSquareSprite Shape
@@ -56,10 +58,7 @@ function BoardGrid:init(isUserWhite)
 	BoardGrid.super.init(self)
 
 	self.isUserWhite = isUserWhite
-	self.clicked = {
-		{ -1, -1, "", "" },
-		{ -1, -1, "", "" }
-	}
+	self.selectedSquare = nil
 	self.emptySquare = "."
 	self.piecesSprites = {
 		{{},{},{},{},{},{},{},{}},
@@ -80,6 +79,9 @@ function BoardGrid:init(isUserWhite)
 	-- function(square) -> list of squares ("e4") the piece there can move
 	-- to; set by the view model (see setMoveHintProvider)
 	self.moveHintProvider = nil
+	-- function() -> squares the d-pad cursor may jump to (see moveCursor);
+	-- set by the view model
+	self.cursorCandidateProvider = nil
 	self.availableMovesSprites = {}
 	self.animationDoneCallback = nil
 	self.selectedSquareSprite = Shape(-50, -50, SELECT_SQUARE_Z, 25, 25, SHAPE_TYPE.RECT_FILLED, nil, .5, img.kDitherTypeBayer8x8)
@@ -188,23 +190,69 @@ function BoardGrid:getPieceAt(row, col)
 	return Board.pieceAt(self.board, file, rank)
 end
 
--- returns the previously and currently clicked square names, e.g. "e2", "e4"
----@return SquareName from "" when nothing was clicked before
----@return SquareName to
-function BoardGrid:clickCell()
-	printDebug("BoardGrid: clickCell()", DEBUG)
-	local _, r, c = self.gridview:getSelection()
-	local piece = self:getPieceAt(r, c)
-	local position = Board.squareName(self:screenToSquare(r, c))
+-- the square under the cursor
+---@return SquareName
+function BoardGrid:getCursorSquare()
+	local _, row, col = self.gridview:getSelection()
+	return Board.squareName(self:screenToSquare(row, col))
+end
 
-	self.clicked[1] = self.clicked[2]
-	self.clicked[2] =  { r, c, position, piece }
-	if self.clicked[1][3] ~= self.clicked[2][3] then
-		printDebug("BoardGrid: clickCell() drawing", DEBUG)
-		self:drawBoardGrid()
+---@param square SquareName
+function BoardGrid:setCursorSquare(square)
+	local row, col = self:squareToScreen(Board.fileRankOf(square))
+	self.gridview:setSelection(1, row, col)
+	self:drawBoardGrid()
+end
+
+---@return SquareName?
+function BoardGrid:getSelected()
+	return self.selectedSquare
+end
+
+-- pick up the piece on a square: highlight it and show where it can go
+---@param square SquareName
+function BoardGrid:select(square)
+	self.selectedSquare = square
+	self:drawBoardGrid()
+	self:drawAvailableMoves(self:squareToScreen(Board.fileRankOf(square)))
+end
+
+function BoardGrid:clearSelection()
+	self.selectedSquare = nil
+	self.clickedSquareSprite:moveTo(-100, -100)
+	self:clearAvailableMoves()
+	self:drawBoardGrid()
+end
+
+-- provider() returns the squares the cursor may jump to: the player's
+-- movable pieces, or the selected piece's targets
+---@param provider fun(): SquareName[]
+function BoardGrid:setCursorCandidateProvider(provider)
+	self.cursorCandidateProvider = provider
+end
+
+-- Move the cursor for a d-pad press ("smart jumps"): to the nearest
+-- candidate square that way, or one square if there are no candidates at
+-- all (e.g. while the computer is thinking).
+---@param dRow integer
+---@param dCol integer
+function BoardGrid:moveCursor(dRow, dCol)
+	local _, row, col = self.gridview:getSelection()
+	local candidates = {}
+	for _, square in ipairs(self.cursorCandidateProvider and self.cursorCandidateProvider() or {}) do
+		local r, c = self:squareToScreen(Board.fileRankOf(square))
+		candidates[#candidates + 1] = { row = r, col = c }
 	end
-	self:drawAvailableMoves(r, c)
-	return self.clicked[1][3], self.clicked[2][3]
+	if #candidates == 0 then
+		row = math.max(1, math.min(8, row + dRow))
+		col = math.max(1, math.min(8, col + dCol))
+	else
+		local target = Cursor.nearestInDirection({ row = row, col = col }, dRow, dCol, candidates)
+		if target == nil then return end
+		row, col = target.row, target.col
+	end
+	self.gridview:setSelection(1, row, col)
+	self:drawBoardGrid()
 end
 
 ---@param button integer a playdate.kButton* constant
@@ -237,8 +285,7 @@ function BoardGrid:setupInputHandler()
 
 		leftButtonDown = function ()
 			self:startButtonTimer(playdate.kButtonLeft, function ()
-				self.gridview:selectPreviousColumn(true)
-				self:drawBoardGrid()
+				self:moveCursor(0, -1)
 			end)
 		end,
 
@@ -248,8 +295,7 @@ function BoardGrid:setupInputHandler()
 
 		rightButtonDown = function ()
 			self:startButtonTimer(playdate.kButtonRight, function ()
-				self.gridview:selectNextColumn(true)
-				self:drawBoardGrid()
+				self:moveCursor(0, 1)
 			end)
 		end,
 
@@ -259,8 +305,7 @@ function BoardGrid:setupInputHandler()
 
 		downButtonDown = function ()
 			self:startButtonTimer(playdate.kButtonDown, function ()
-				self.gridview:selectNextRow(true)
-				self:drawBoardGrid()
+				self:moveCursor(1, 0)
 			end)
 		end,
 
@@ -270,8 +315,7 @@ function BoardGrid:setupInputHandler()
 
 		upButtonDown = function ()
 			self:startButtonTimer(playdate.kButtonUp, function ()
-				self.gridview:selectPreviousRow(true)
-				self:drawBoardGrid()
+				self:moveCursor(-1, 0)
 			end)
 		end,
 
@@ -297,10 +341,12 @@ function BoardGrid:drawCell(section, row, column, selected, x, y, width, height)
 		self:drawHighlightedCell(row, column, x, y)
 	end
 
-	-- add background to clicked cell
-	local clicked = self.clicked[#self.clicked]
-	if clicked[1] == row and clicked[2] == column then
-		self:drawClickedCell(row, column, x, y)
+	-- add background to the selected piece's cell
+	if self.selectedSquare then
+		local selRow, selCol = self:squareToScreen(Board.fileRankOf(self.selectedSquare))
+		if selRow == row and selCol == column then
+			self:drawClickedCell(row, column, x, y)
+		end
 	end
 
 	-- draw piece image; there's no board yet while the game is loading
@@ -324,12 +370,10 @@ function BoardGrid:clearRankAndFiles()
 	self.rankAndFileSprites = {}
 end
 
--- forget the clicked squares and move hints
+-- forget the selection and move hints
 function BoardGrid:clear()
-	self.clicked = {
-		{ -1, -1, "", "" },
-		{ -1, -1, "", "" }
-	}
+	self.selectedSquare = nil
+	self.clickedSquareSprite:moveTo(-100, -100)
 	self:clearAvailableMoves()
 end
 
