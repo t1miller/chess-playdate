@@ -8,22 +8,18 @@ import "CoreLibs/frameTimer"
 import "CoreLibs/graphics"
 import "CoreLibs/sprites"
 
+import "helper/GameLoop"
 import "simtests/SimTest"
 import "simtests/ChessGame_simtest"
 import "simtests/App_simtest"
 import "simtests/Numbfish_simtest"
 import "simtests/Ethereal_simtest"
 
-local frameTimer <const> = playdate.frameTimer
-local timer <const> = playdate.timer
-local sprite <const> = playdate.graphics.sprite
-
 playdate.setMinimumGCTime(10)
 
+-- the game's own frame (helper/GameLoop.lua), then the tests' next step
 local function frame()
-    sprite.update()
-    frameTimer.updateTimers()
-    timer.updateTimers()
+    GameLoop.frame()
     SimTest.update()
 end
 

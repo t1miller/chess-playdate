@@ -2,19 +2,14 @@ import "CoreLibs/crank"
 import "CoreLibs/timer"
 
 import 'ChessViewModel'
-
-local frameTimer <const> = playdate.frameTimer
-local timer <const> = playdate.timer
-local sprite <const> = playdate.graphics.sprite
+import 'helper/GameLoop'
 
 local chessViewModel = ChessViewModel()
 
 playdate.setMinimumGCTime(10)
 
 function playdate.update()
-    sprite:update()
-    frameTimer:updateTimers()
-    timer:updateTimers()
+    GameLoop.frame()
 end
 
 function playdate.gameWillTerminate()
