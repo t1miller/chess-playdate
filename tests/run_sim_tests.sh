@@ -1,0 +1,94 @@
+#!/bin/bash
+# Runs the Simulator tests in tests/sim against the real game code.
+#
+#   tests/run_sim_tests.sh [output-dir]
+#
+# 1. Copies src/ to a temporary build folder, swaps in tests/sim/main.lua,
+#    adds tests/sim/*.lua under simtests/, and gives the build its own
+#    bundleID so it never touches the real game's save or settings.
+# 2. Builds it with pdc and launches a separate Simulator instance.
+# 3. The tests write results.json to the Simulator's data folder, save
+#    screenshots to the output dir, and quit the Simulator.
+# 4. Prints a report; exits non-zero on failure, crash or timeout.
+set -u
+cd "$(dirname "$0")/.." || exit 1
+REPO=$(pwd)
+
+SDK=${PLAYDATE_SDK_PATH:-$HOME/Developer/PlaydateSDK}
+PDC="$SDK/bin/pdc"
+SIM="$SDK/bin/Playdate Simulator.app/Contents/MacOS/Playdate Simulator"
+BUNDLE_ID="com.trent.chess.simtest"
+DATA_DIR="$SDK/Disk/Data/$BUNDLE_ID"
+TIMEOUT_SECONDS=${SIM_TEST_TIMEOUT:-300}
+
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/chess-simtest.XXXXXX")
+OUT_DIR=${1:-$WORK/out}
+mkdir -p "$OUT_DIR"
+OUT_DIR=$(cd "$OUT_DIR" && pwd)
+
+# assemble the test build
+cp -R src "$WORK/src"
+cp tests/sim/main.lua "$WORK/src/main.lua"
+mkdir -p "$WORK/src/simtests"
+for f in tests/sim/*.lua; do
+    [ "$(basename "$f")" = "main.lua" ] || cp "$f" "$WORK/src/simtests/"
+done
+sed -i '' -e "s/^bundleID=.*/bundleID=$BUNDLE_ID/" -e "s/^name=.*/name=Chess Tests/" "$WORK/src/pdxinfo"
+
+if ! "$PDC" -k "$WORK/src" "$WORK/ChessTests.pdx" > "$WORK/pdc.log" 2>&1; then
+    echo "BUILD FAILED"
+    cat "$WORK/pdc.log"
+    exit 1
+fi
+
+# fresh data folder: no leftover saves, settings or results
+rm -rf "$DATA_DIR"
+
+"$SIM" "$WORK/ChessTests.pdx" "$OUT_DIR" > "$WORK/sim.log" 2>&1 &
+SIM_PID=$!
+
+elapsed=0
+while kill -0 $SIM_PID 2>/dev/null && [ ! -f "$DATA_DIR/results.json" ] && [ $elapsed -lt $((TIMEOUT_SECONDS * 2)) ]; do
+    sleep 0.5
+    elapsed=$((elapsed + 1))
+done
+# give the Simulator a moment to quit by itself, then make sure it's gone
+for _ in 1 2 3 4 5 6; do
+    kill -0 $SIM_PID 2>/dev/null || break
+    sleep 0.5
+done
+kill $SIM_PID 2>/dev/null
+
+if [ ! -f "$DATA_DIR/results.json" ]; then
+    if [ $elapsed -ge $((TIMEOUT_SECONDS * 2)) ]; then
+        echo "TIMED OUT after ${TIMEOUT_SECONDS}s with no results"
+    else
+        echo "NO RESULTS: the Simulator exited or crashed before the tests finished"
+    fi
+    exit 1
+fi
+
+python3 - "$DATA_DIR/results.json" "$OUT_DIR" <<'EOF'
+import json, sys, os
+results = json.load(open(sys.argv[1]))
+out_dir = sys.argv[2]
+for r in results.get("results", []):
+    status = "PASS" if r["passed"] else "FAIL"
+    print(f"{status}  {r['name']}  ({r['ms']} ms)")
+    if not r["passed"]:
+        for line in str(r.get("error", "")).splitlines():
+            print("      " + line)
+if results.get("fatalError"):
+    print("FATAL ERROR (outside a test):")
+    for line in results["fatalError"].splitlines():
+        print("      " + line)
+ran = len(results.get("results", []))
+print(f"\n{results['passed']} passed, {results['failed']} failed, {ran}/{results['total']} ran")
+shots = sorted(f for f in os.listdir(out_dir) if f.endswith(".png"))
+if shots:
+    print("screenshots in " + out_dir + ":")
+    for s in shots:
+        print("  " + s)
+ok = results["failed"] == 0 and not results.get("fatalError") and ran == results["total"]
+sys.exit(0 if ok else 1)
+EOF
