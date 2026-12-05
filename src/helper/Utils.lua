@@ -81,7 +81,12 @@ function longRunningTask(co, estimatedTotalTime, interval, onProgressCallback, o
         end
 
         if coroutineStatus(co) == "suspended" then
-            coroutineResume(co)
+            local ok, err = coroutineResume(co)
+            if not ok then
+                -- surface errors from the task instead of hanging forever
+                if timer then timer:remove() end
+                error(debug.traceback(co, tostring(err)), 0)
+            end
         elseif coroutineStatus(co) == "dead" then
             -- user might click new game while computer is thinking
             if timer then

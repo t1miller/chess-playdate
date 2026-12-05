@@ -163,6 +163,13 @@ eq(gameFrom("4k3/8/8/8/8/8/4r3/4K3 w - - 0 1"):play("e1d2"), nil, "king can't st
 eq(gameFrom("4k3/8/8/8/8/8/4r3/4K3 w - - 0 1"):play("e1e2").san, "Kxe2", "king captures the rook")
 eq(gameFrom("4k3/8/8/8/8/8/r7/4K3 w - - 0 1"):play("e1e2"), nil, "king can't step into check")
 
+-- why a move isn't legal
+local pinned = gameFrom("4k3/4r3/8/8/8/8/4B3/4K3 w - - 0 1")
+eq(pinned:checkMove("e2d3"), NF.MOVE_CHECK.LEAVES_KING_IN_CHECK, "pinned bishop")
+eq(pinned:checkMove("e2e4"), NF.MOVE_CHECK.ILLEGAL, "bishop can't move straight")
+eq(pinned:checkMove("e1d1"), NF.MOVE_CHECK.LEGAL, "king steps aside")
+eq(pinned:checkMove("e1e2"), NF.MOVE_CHECK.ILLEGAL, "can't take own piece")
+
 -- saving and loading as a move list
 local saved = gameFrom(nil, { "e2e4", "e7e5", "g1f3", "b8c6" }):toSavedTable()
 local loaded = NF.Game.fromSavedTable(saved)

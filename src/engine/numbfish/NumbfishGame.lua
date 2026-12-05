@@ -288,6 +288,25 @@ local function sanWithoutSuffix(pos, m, promoLetter)
     return p .. disambiguation .. (capture and "x" or "") .. dest
 end
 
+NF.MOVE_CHECK = {
+    LEGAL = "legal",
+    ILLEGAL = "illegal",                       -- the piece can't move like that
+    LEAVES_KING_IN_CHECK = "leaves_king_in_check",
+}
+
+-- whether a move (coordinate notation) is legal, and if not, why
+function Game:checkMove(uci)
+    local pos = self:position()
+    local m = findMove(pos, uci)
+    if m == nil then
+        return NF.MOVE_CHECK.ILLEGAL
+    end
+    if legalResult(pos, m) == nil then
+        return NF.MOVE_CHECK.LEAVES_KING_IN_CHECK
+    end
+    return NF.MOVE_CHECK.LEGAL
+end
+
 --[[ Play a move given in coordinate notation. Returns nil if it isn't
 legal, otherwise a table describing it:
     { uci, san, captured, castled, promoted, enPassant, check, piece }

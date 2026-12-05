@@ -13,6 +13,8 @@
 #
 # SIM_TEST_SRC=<dir> tests a different source folder instead of src/
 # (e.g. a scratch copy with a deliberate bug, to check a test catches it).
+# SIM_TEST_MAIN=<file> uses another entry point instead of tests/sim/main.lua
+# (e.g. tests/sim/match_main.lua for the long engine match).
 set -u
 cd "$(dirname "$0")/.." || exit 1
 REPO=$(pwd)
@@ -31,10 +33,10 @@ OUT_DIR=$(cd "$OUT_DIR" && pwd)
 
 # assemble the test build
 cp -R "${SIM_TEST_SRC:-src}" "$WORK/src"
-cp tests/sim/main.lua "$WORK/src/main.lua"
+cp "${SIM_TEST_MAIN:-tests/sim/main.lua}" "$WORK/src/main.lua"
 mkdir -p "$WORK/src/simtests"
 for f in tests/sim/*.lua; do
-    [ "$(basename "$f")" = "main.lua" ] || cp "$f" "$WORK/src/simtests/"
+    case "$(basename "$f")" in *main.lua) ;; *) cp "$f" "$WORK/src/simtests/" ;; esac
 done
 # reference data: tests/fixtures/x.lua returns a table; on the Playdate it
 # becomes SIM_FIXTURES["x"] (import doesn't pass return values back)
