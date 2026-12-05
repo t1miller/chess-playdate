@@ -22,3 +22,10 @@ function playdate.deviceWillSleep()
     chessViewModel:saveGame()
     DebugLog.flush()
 end
+function playdate.gameWillResume()
+    chessViewModel:onResume()
+end
+
+function playdate.deviceDidUnlock()
+    chessViewModel:onResume()
+end

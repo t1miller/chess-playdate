@@ -1,0 +1,28 @@
+{
+  "name": "chess-playdate-server",
+  "private": true,
+  "type": "module",
+  "description": "Lobby and move server for online play in Chess for the Playdate (Cloudflare Worker + D1)",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "dev": "wrangler dev",
+    "db:migrate:local": "wrangler d1 migrations apply chess --local",
+    "db:migrate:remote": "wrangler d1 migrations apply chess --remote",
+    "deploy": "wrangler deploy",
+    "bot": "node scripts/bot.mjs",
+    "local": "tsx scripts/local-server.ts"
+  },
+  "dependencies": {
+    "chess.js": "^1.4.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261203.1",
+    "@types/node": "^22.20.7",
+    "sql.js": "^1.12.0",
+    "tsx": "^4.23.15",
+    "typescript": "^5.6.0",
+    "vitest": "^3.2.0",
+    "wrangler": "^4.171.0"
+  }
+}

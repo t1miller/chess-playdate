@@ -27,7 +27,9 @@ REPO=$(pwd)
 SDK=${PLAYDATE_SDK_PATH:-$HOME/Developer/PlaydateSDK}
 PDC="$SDK/bin/pdc"
 SIM="$SDK/bin/Playdate Simulator.app/Contents/MacOS/Playdate Simulator"
-BUNDLE_ID="com.trent.chess.simtest"
+# SIM_TEST_BUNDLE_ID: a separate data folder, so two runs at once (e.g. the
+# network test beside the normal tests) don't delete each other's results
+BUNDLE_ID="${SIM_TEST_BUNDLE_ID:-com.trent.chess.simtest}"
 DATA_DIR="$SDK/Disk/Data/$BUNDLE_ID"
 TIMEOUT_SECONDS=${SIM_TEST_TIMEOUT:-300}
 

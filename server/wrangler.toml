@@ -1,0 +1,20 @@
+# Cloudflare Worker for online play. See README.md in this folder.
+name = "chess-playdate"
+main = "src/index.ts"
+compatibility_date = "2025-06-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "chess"
+# filled in by `wrangler d1 create chess` (see README.md)
+database_id = "9193dc8c-52d7-495b-a7ad-615896f43cef"
+migrations_dir = "migrations"
+
+[vars]
+# "1" hides the open-games lobby: games can only be joined by code
+# (Panic's Catalog rule: players should only talk to people they know)
+CODES_ONLY = "0"
+
+# daily cleanup: expire unjoined games, forfeit games nobody is playing
+[triggers]
+crons = ["17 4 * * *"]

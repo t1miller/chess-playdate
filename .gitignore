@@ -9,3 +9,7 @@ src/pdex.dll
 src/pdex.bin
 src/pdex.elf
 ChessBench.pdx
+
+# online-play server
+server/node_modules/
+server/.wrangler/

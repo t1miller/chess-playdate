@@ -462,15 +462,15 @@ end)
 
 SimTest.add("app: the new game dialog offers the computer or two players", function()
     startAppGame(true)
-    -- B: two players
+    -- second choice: two players
     local dialog = vm:showNewGameDialog()
-    dialog.dialogBoxInputHandler.BButtonDown()
+    dialog:choose(2)
     waitForGameReady()
     SimTest.expect(vm.twoPlayer, "two players chosen")
     SimTest.expect(not dialog:isShowing(), "dialog closed")
-    -- A: the computer, then B: play black
-    dialog = vm:showNewGameDialog()
-    dialog.dialogBoxInputHandler.AButtonDown()
+    -- first choice: the computer, then B: play black
+    local computerDialog = vm:showNewGameDialog()
+    computerDialog:choose(1)
     local sideDialog = assert(vm.lastDialog, "side dialog shown")
     SimTest.expect(sideDialog:isShowing(), "asks which side")
     sideDialog.dialogBoxInputHandler.BButtonDown()
@@ -530,4 +530,122 @@ SimTest.add("app: a quick d-pad tap moves the cursor even if released at once", 
     SimTest.expectEq(vm.boardGrid:getCursorSquare(), "f2", "moved on the press")
     SimTest.waitFrames(15)
     SimTest.expectEq(vm.boardGrid:getCursorSquare(), "f2", "and only once")
+end)
+
+-- ---------- online play, against a scripted server
+--
+-- The game's network transport is swapped for a fake: requests wait until
+-- the test answers them, the way server/src/api.ts would.
+
+local function fakeServer()
+    local f = { pending = {} }
+    function f:request(method, path, headers, body, onDone)
+        self.pending[#self.pending + 1] = { method = method, path = path, headers = headers,
+            body = body and json.decode(body), onDone = onDone }
+    end
+    -- wait for a request to `path` (a prefix), answer it, and return it
+    function f:answer(path, status, reply)
+        local request
+        SimTest.waitUntil(function()
+            for i, r in ipairs(self.pending) do
+                if r.path:sub(1, #path) == path then
+                    request = table.remove(self.pending, i)
+                    return true
+                end
+            end
+            return false
+        end, 10, "a request to " .. path)
+        request.onDone(status, json.encode(reply))
+        return request
+    end
+    return f
+end
+
+local function onlineGame(fields)
+    local v = { id = "g1", code = "WXYZ", visibility = "open", status = "active", myColor = "black",
+        opponent = "bob", yourTurn = false, ply = 0, updatedAt = 1 }
+    for k, val in pairs(fields) do v[k] = val end
+    return v
+end
+
+SimTest.add("app: an online game is played through the lobby", function()
+    startAppGame(true)
+    -- a game on this Playdate to come back to
+    userMove("e2", "e4")
+    waitForComputerReply()
+    SimTest.expectEq(vm.history:length(), 2, "offline game has two moves")
+
+    local server = fakeServer()
+    vm.online.api.transport = server
+    vm.online.identity = { id = "p1", name = "alice", token = "tok" }
+    vm.online.api:setToken("tok")
+    vm.online.pendingMove = nil
+
+    -- the lobby lists the game waiting on us
+    vm:showLobby()
+    SimTest.expect(vm.lobby:isShowing(), "lobby shown")
+    local r = server:answer("/games", 200, { games = { onlineGame({ yourTurn = true, ply = 1 }) } })
+    SimTest.expectEq(r.headers.Authorization, "Bearer tok", "token sent")
+    server:answer("/lobby", 200, { games = { { id = "g2", creator = "carol", yourColor = "white", createdAt = 1 } } })
+    SimTest.waitFrames(2)
+    local rows = vm.lobby:rows()
+    SimTest.expectEq(rows[3].text, "vs bob", "my game listed")
+    SimTest.expectEq(rows[3].detail, "Your turn", "waiting on me")
+    SimTest.screenshot("20_online_lobby")
+    vm.lobby:switchTab(2)
+    SimTest.expectEq(vm.lobby:rows()[3].text, "carol", "open game listed")
+    SimTest.screenshot("21_online_open_games")
+    vm.lobby:switchTab(1)
+
+    -- open it: black at the bottom, white's first move played
+    vm:openOnlineGame("g1")
+    server:answer("/games/g1?since=0", 200, onlineGame({ since = 0, moves = { "e2e4" }, ply = 1, yourTurn = true }))
+    SimTest.waitFrames(2)
+    SimTest.expect(not vm.lobby:isShowing(), "lobby closed")
+    SimTest.expect(vm.chessGame.remote, "online game on the board")
+    SimTest.expect(not vm.isUserWhite, "playing black")
+    SimTest.expectEq(vm.history:length(), 1, "one move so far")
+    SimTest.expectEq(vm.boardGrid:getPieceAt(vm.boardGrid:squareNameToScreen("e4")), "P", "white pawn on e4")
+    SimTest.expectEq(vm.boardGrid:getPieceAt(1, 1), "R", "white in the top corner (black at the bottom)")
+    SimTest.screenshot("22_online_game")
+
+    -- our move goes to the server with the ply it was played at
+    userMove("e7", "e5")
+    r = server:answer("/games/g1/moves", 200, onlineGame({ since = 1, moves = { "e7e5" }, ply = 2 }))
+    SimTest.expectEq(r.body.ply, 1, "move sent at ply 1")
+    SimTest.expectEq(r.body.uci, "e7e5", "the move")
+    SimTest.expect(not vm.online:hasPendingMove(), "delivered")
+
+    -- no moves on the opponent's turn
+    SimTest.waitFrames(20)
+    userMove("d7", "d6")
+    SimTest.expectEq(vm.history:length(), 2, "can't move on bob's turn")
+    SimTest.expect(not vm.chessGame:isComputerThinking(), "no computer")
+
+    -- bob's reply arrives by polling
+    r = server:answer("/games/g1?since=2", 200, onlineGame({ since = 2, moves = { "g1f3" }, ply = 3, yourTurn = true }))
+    SimTest.waitFrames(20)
+    SimTest.expectEq(vm.history:length(), 3, "bob's move shown")
+    SimTest.expectEq(vm.chessGame:getLastUci(), "g1f3", "knight to f3")
+    expectSpritesMatchBoard("after bob's move")
+
+    -- bob resigns
+    vm.online:pollSoon()
+    server:answer("/games/g1?since=3", 200, onlineGame({ since = 3, moves = {}, ply = 3, status = "finished",
+        result = "black", reason = "resign" }))
+    SimTest.waitFrames(2)
+    SimTest.expectEq(vm.chessGame:getStatus(), GAME_STATUS.OPPONENT_RESIGNED, "bob resigned")
+    SimTest.expect(vm.endGameDialog ~= nil and vm.endGameDialog:isShowing(), "result shown")
+    SimTest.expectEq(vm.endGameDialog.title, "You won!", "dialog title")
+    SimTest.screenshot("23_online_opponent_resigned")
+    vm.endGameDialog:dismiss()
+
+    -- leaving the lobby goes back to the game on this Playdate
+    vm:showLobby()
+    vm:closeLobby()
+    waitForGameReady()
+    SimTest.expect(not vm.chessGame.remote, "back offline")
+    SimTest.expectEq(vm.history:length(), 2, "the saved game is back")
+    SimTest.expect(vm.isUserWhite, "playing white again")
+    SimTest.expectEq(vm.online.mode, "off", "no more polling")
 end)

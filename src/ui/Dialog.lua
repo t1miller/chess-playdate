@@ -122,6 +122,24 @@ function Dialog:setTitleAndDescription(isUserWhite, status)
     elseif status == GAME_STATUS.STALEMATE then
         self.title = "Stalemate!"
         self.description = ""
+    elseif status == GAME_STATUS.OPPONENT_WON then
+        self.title = "Checkmate!"
+        self.description = iif(isUserWhite, "Black won", "White won")
+    elseif status == GAME_STATUS.OPPONENT_RESIGNED then
+        self.title = "You won!"
+        self.description = "Opponent resigned"
+    elseif status == GAME_STATUS.YOU_RESIGNED then
+        self.title = "You resigned"
+        self.description = iif(isUserWhite, "Black won", "White won")
+    elseif status == GAME_STATUS.OPPONENT_TIMED_OUT then
+        self.title = "You won!"
+        self.description = "Opponent didn't move"
+    elseif status == GAME_STATUS.YOU_TIMED_OUT then
+        self.title = "Out of time"
+        self.description = "You didn't move in time"
+    elseif status == GAME_STATUS.DRAW_AGREED then
+        self.title = "Draw!"
+        self.description = "By agreement"
     elseif status == GAME_STATUS.RESIGN then
         self.title = iif(isUserWhite,"Black Resigned!", "White Resigned!")
         self.description = iif(isUserWhite, "White won", "Black won")

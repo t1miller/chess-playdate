@@ -51,6 +51,12 @@ GAME_STATUS = {
     COMPUTER_WON = "COMPUTER_WON",
     WHITE_WON = "WHITE_WON",            -- two-player games
     BLACK_WON = "BLACK_WON",
+    OPPONENT_WON = "OPPONENT_WON",      -- online games
+    OPPONENT_RESIGNED = "OPPONENT_RESIGNED",
+    YOU_RESIGNED = "YOU_RESIGNED",
+    OPPONENT_TIMED_OUT = "OPPONENT_TIMED_OUT",
+    YOU_TIMED_OUT = "YOU_TIMED_OUT",
+    DRAW_AGREED = "DRAW_AGREED",
     RESIGN = "RESIGN",
     DRAW = "DRAW",
     DRAW_BY_REPETITION = "DRAW_BY_REPETITION",
@@ -63,6 +69,12 @@ local GAME_OVER_STATUSES <const> = {
     [GAME_STATUS.COMPUTER_WON] = true,
     [GAME_STATUS.WHITE_WON] = true,
     [GAME_STATUS.BLACK_WON] = true,
+    [GAME_STATUS.OPPONENT_WON] = true,
+    [GAME_STATUS.OPPONENT_RESIGNED] = true,
+    [GAME_STATUS.YOU_RESIGNED] = true,
+    [GAME_STATUS.OPPONENT_TIMED_OUT] = true,
+    [GAME_STATUS.YOU_TIMED_OUT] = true,
+    [GAME_STATUS.DRAW_AGREED] = true,
     [GAME_STATUS.RESIGN] = true,
     [GAME_STATUS.DRAW] = true,
     [GAME_STATUS.DRAW_BY_REPETITION] = true,
@@ -128,6 +140,9 @@ end
 ---@field maxDepth integer
 ---@field isUserWhite boolean?
 ---@field twoPlayer boolean pass and play: both sides are people, no computer
+---@field remote boolean online: the other side is a person on another Playdate
+---@field serverStatus GameStatus? online: how the server says the game ended
+---@field remotePaused boolean online: no moves now (waiting for an opponent to join, or a move not sent yet)
 ---@field status GameStatus
 ---@field lastMove LastMove?
 ---@field lastMoveText string
@@ -151,6 +166,8 @@ function ChessGame:init()
     self.thinkSeconds = 2
     self.maxDepth = 4
     self.twoPlayer = false
+    self.remote = false
+    self.remotePaused = false
     ethereal.init(HASH_MEGABYTES)
     -- legal moves from C: ~100x faster than the Lua generator, which on a
     -- Playdate made every d-pad and A press lag (same moves; see the
@@ -174,6 +191,7 @@ function ChessGame:resetState(game)
     self.computersMove = nil
     self.usersMove = nil
     self.computerThinking = false
+    self.serverStatus = nil
     self:refreshStatus()
 end
 
@@ -188,6 +206,7 @@ function ChessGame:newGame(isUserWhite, onProgressCallback, onDoneCallback)
         self.timer = nil
     end
     self.isUserWhite = isUserWhite
+    self:endRemoteGame()
     self:resetState(NF.Game.new())
     ethereal.newGame()
     DebugLog.add("new game, user plays %s", isUserWhite and "white" or "black")
@@ -210,7 +229,7 @@ function ChessGame:moveUser(from, to)
         return false
     end
     -- the user only moves their own pieces, on their own turn
-    if self:isComputersTurn() or self:isThinking() then
+    if not self:isUsersTurn() then
         return false
     end
     local uci = from .. to
@@ -308,7 +327,8 @@ end
 ---@param onDone fun(uci: Uci?)
 ---@return boolean started
 function ChessGame:findHint(onDone)
-    if self:isThinking() or self:isComputersTurn() or self:isGameOver() then
+    -- no help from the engine against a person online
+    if self.remote or self:isThinking() or self:isComputersTurn() or self:isGameOver() then
         return false
     end
     self.hintThinking = true
@@ -346,7 +366,7 @@ end
 -- the user's turn)
 ---@return SquareName[]
 function ChessGame:movablePieces()
-    if self:isThinking() or self:isComputersTurn() or self:isGameOver() then
+    if not self:isUsersTurn() then
         return {}
     end
     return self.game:movablePieces()
@@ -389,8 +409,23 @@ end
 -- derive the game status from the rules
 function ChessGame:refreshStatus()
     local s = self.game:status()
-    local status
-    if s == NF.STATUS.PLAYING then
+    local status ---@type GameStatus
+    if self.remote then
+        -- online, the server decides how the game ends (its rules for
+        -- draws and its resignations and timeouts); only mate and
+        -- stalemate, which can't be argued with, are shown at once
+        local serverStatus = self.serverStatus
+        if serverStatus ~= nil then
+            status = serverStatus
+        elseif s == NF.STATUS.CHECKMATE then
+            local userMated = (self.game:sideToMove() == NF.WHITE) == (self.isUserWhite ~= false)
+            status = userMated and GAME_STATUS.OPPONENT_WON or GAME_STATUS.USER_WON
+        elseif s == NF.STATUS.STALEMATE then
+            status = GAME_STATUS.STALEMATE
+        else
+            status = self.game:moveCount() == 0 and GAME_STATUS.NEW_GAME or GAME_STATUS.IN_PROGRESS
+        end
+    elseif s == NF.STATUS.PLAYING then
         status = self.game:moveCount() == 0 and GAME_STATUS.NEW_GAME or GAME_STATUS.IN_PROGRESS
     elseif s == NF.STATUS.CHECKMATE then
         -- the side to move is mated
@@ -433,10 +468,23 @@ end
 -- true when it's the computer's move
 ---@return boolean
 function ChessGame:isComputersTurn()
-    if self.twoPlayer then
+    if self.twoPlayer or self.remote then
         return false
     end
     return (self.game:sideToMove() == NF.WHITE) ~= (self.isUserWhite ~= false)
+end
+
+-- online: true when it's the other player's move
+---@return boolean
+function ChessGame:isOpponentsTurn()
+    return self.remote and (self.game:sideToMove() == NF.WHITE) ~= (self.isUserWhite ~= false)
+end
+
+-- true when the person at this Playdate can move now
+---@return boolean
+function ChessGame:isUsersTurn()
+    return not (self:isComputersTurn() or self:isOpponentsTurn() or self:isThinking() or self:isGameOver()
+        or (self.remote and self.remotePaused))
 end
 
 -- true if white is to move
@@ -507,7 +555,8 @@ end
 ---@param square SquareName
 ---@return SquareName[]
 function ChessGame:legalTargets(square)
-    if self:isComputersTurn() or self:isThinking() then
+    if self:isComputersTurn() or self:isOpponentsTurn() or self:isThinking()
+        or (self.remote and self.remotePaused) then
         return {}
     end
     return self.game:legalTargets(square)
@@ -543,6 +592,82 @@ end
 ---@return Move?
 function ChessGame:getUsersMove()
     return self.usersMove
+end
+
+-- ---------- online games
+
+-- Start an online game from the beginning; its moves are then added with
+-- applyRemoteMove (both players' moves, so the history can be rebuilt).
+---@param isUserWhite boolean
+function ChessGame:startRemoteGame(isUserWhite)
+    if self.timer then
+        self.timer:remove()
+        self.timer = nil
+    end
+    self.remote = true
+    self.remotePaused = false
+    self.twoPlayer = false
+    self.isUserWhite = isUserWhite
+    self.gameLoading = false
+    self:resetState(NF.Game.new())
+    DebugLog.add("online game, user plays %s", isUserWhite and "white" or "black")
+end
+
+-- back to games on this Playdate (before newGame or loading the save)
+function ChessGame:endRemoteGame()
+    self.remote = false
+    self.remotePaused = false
+    self.serverStatus = nil
+end
+
+-- Play a move from the server. Returns the move, or nil if it isn't legal
+-- here (then the game is out of step with the server and must be reloaded).
+---@param uci Uci
+---@return Move?
+function ChessGame:applyRemoteMove(uci)
+    if self.game:checkMove(uci) ~= NF.MOVE_CHECK.LEGAL then
+        DebugLog.add("ERROR online move %s isn't legal here", tostring(uci))
+        return nil
+    end
+    self.lastMove = nil
+    self:playMove(uci, false)
+    return self.computersMove
+end
+
+-- the last move played, in UCI as the server stores it ("e7e8q")
+---@return Uci?
+function ChessGame:getLastUci()
+    return self.game.moves[#self.game.moves]
+end
+
+-- how the server says the game ended (result "white", "black" or "draw";
+-- reason as in server/src/api.ts); nil while the game goes on
+---@param result string?
+---@param reason string?
+function ChessGame:setServerResult(result, reason)
+    local status = nil
+    if result ~= nil then
+        local userWon = result == (self.isUserWhite ~= false and "white" or "black")
+        if reason == "resign" then
+            status = userWon and GAME_STATUS.OPPONENT_RESIGNED or GAME_STATUS.YOU_RESIGNED
+        elseif reason == "timeout" then
+            status = userWon and GAME_STATUS.OPPONENT_TIMED_OUT or GAME_STATUS.YOU_TIMED_OUT
+        elseif reason == "agreement" then
+            status = GAME_STATUS.DRAW_AGREED
+        elseif reason == "stalemate" then
+            status = GAME_STATUS.STALEMATE
+        elseif reason == "repetition" then
+            status = GAME_STATUS.DRAW_BY_REPETITION
+        elseif reason == "insufficient" then
+            status = GAME_STATUS.INSUFFICIENT_MATERIAL
+        elseif result == "draw" then
+            status = GAME_STATUS.DRAW
+        else
+            status = userWon and GAME_STATUS.USER_WON or GAME_STATUS.OPPONENT_WON
+        end
+    end
+    self.serverStatus = status
+    self:refreshStatus()
 end
 
 -- start from a position (debugging and tests)

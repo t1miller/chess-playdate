@@ -8,6 +8,14 @@ import 'ui/MoveGrid'
 import 'ui/Toast'
 import 'ui/Dialog'
 import 'ui/DebugPanel'
+import 'ui/ChoiceDialog'
+import 'ui/LobbyScreen'
+import 'ui/OnlineStatus'
+import 'online/OnlineConfig'
+import 'online/HttpTransport'
+import 'online/OnlineApi'
+import 'online/OnlineGames'
+import 'helper/GameLoop'
 import 'debug/DebugLog'
 import 'helper/Utils'
 import 'helper/SoundHelper'
@@ -64,6 +72,14 @@ local USER_MOVE_LANDS_MS <const> = 300
 ---@field lastDialog Dialog? the side dialog opened from the new game dialog (tests)
 ---@field bPressed boolean B went down while the board had input
 ---@field bHeld boolean B has been held long enough to open the debug panel
+---@field undoMenuItem _MenuItem? "undo move", or "game options" in an online game
+---@field online OnlineGames online games and the lobby's lists
+---@field lobby LobbyScreen
+---@field onlineStatus OnlineStatus who you're playing and whose turn it is, beside the board
+---@field onlineView GameView? the online game on the board, as the server last described it
+---@field offlineNoticeShown boolean "can't reach the server" was shown since the last success
+---@field lastChoiceDialog ChoiceDialog? the last list dialog opened (tests)
+---@field localGameWasWhite boolean? the side the game on this Playdate was played from, while an online game is shown
 
 class('ChessViewModel').extends()
 
@@ -127,6 +143,8 @@ function ChessViewModel:init()
     -- bumped by every new game, so delayed actions from an old game are ignored
     self.gameNumber = 0
 
+    self:setupOnline()
+
     -- safety net: if it's ever the computer's turn and nothing is making it
     -- move, start its turn (and log it, since it means there's a bug)
     self.turnWatchdog = playdate.timer.keyRepeatTimerWithDelay(1000, 1000, function()
@@ -142,6 +160,7 @@ function ChessViewModel:init()
         self.twoPlayer and "two players" or ("user plays " .. (self.isUserWhite and "white" or "black")))
     self:newGame(self.isUserWhite, true)
     self:setupMenu()
+    self:announceOnlineTurns()
 end
 
 -- live state for the debug panel
@@ -236,6 +255,14 @@ end
 ---@param isUserWhite boolean
 ---@param gameJustLaunched boolean
 function ChessViewModel:newGame(isUserWhite, gameJustLaunched)
+    if self.chessGame.remote then
+        self:exitOnlineGame()
+    end
+    if self.lobby:isShowing() then
+        -- e.g. Menu > new game > vs Computer from the lobby
+        self.lobby:hide()
+        self.online:setMode("off")
+    end
     -- false until the engine is initialized and any saved game is restored
     self.isGameReady = false
     -- a new game closes the last game's result, if it's still up
@@ -355,6 +382,10 @@ function ChessViewModel:getUsersMove(from, to)
         return false
     end
     self:addMoveToHistory(self.chessGame:getUsersMove())
+    if self.chessGame.remote then
+        self.online:submitMove(assert(self.chessGame:getLastUci()))
+        self:showOnlineStatus()
+    end
 
     -- Once the user's piece has landed, the computer replies (or the game
     -- is over). A timer rather than the slide animation's callback: a
@@ -424,6 +455,10 @@ end
 -- ask the engine for a move suggestion; when it's ready, the piece is
 -- picked up and the cursor put on its destination, so A plays it
 function ChessViewModel:showHint()
+    if self.chessGame.remote then
+        -- no engine help against a person
+        return
+    end
     if self.chessGame:isThinking() then
         self.toast:show("Still thinking.", 30)
         return
@@ -499,6 +534,11 @@ function ChessViewModel:loadPrevGame()
 end
 
 function ChessViewModel:saveGame()
+    if self.chessGame.remote then
+        -- online games are kept by the server (and OnlineGames); the save
+        -- file keeps the game on this Playdate to come back to
+        return
+    end
     -- nothing to save until the game (and any saved game) has loaded. The
     -- save is just the move list, so it's fine while the computer thinks:
     -- reloading resumes its turn.
@@ -564,6 +604,11 @@ function ChessViewModel:setupInputHandler()
                 return
             end
 
+            if self.chessGame.remote and not self.chessGame:isUsersTurn() then
+                self:explainOnlineWait()
+                return
+            end
+
             if self.chessGame:isComputersTurn() then
                 -- the computer should be thinking already; if its turn was
                 -- somehow dropped, start it again rather than leave the
@@ -617,6 +662,288 @@ function ChessViewModel:setupInputHandler()
     playdate.inputHandlers.push(chessViewModelInputHandler)
 end
 
+-- ---------- online play
+
+function ChessViewModel:setupOnline()
+    local transport = HttpTransport.new(OnlineConfig.server())
+    local api = OnlineApi.new(transport, { encode = json.encode, decode = json.decode })
+    local store = {
+        read = function() return playdate.datastore.read("online") end,
+        write = function(data) playdate.datastore.write(data, "online") end,
+    }
+    self.online = OnlineGames.new(api, store, playdate.getCurrentTimeMilliseconds, OnlineConfig)
+    -- between the move list and the captured pieces at the bottom
+    self.onlineStatus = OnlineStatus(255, 159, 140, 48)
+    self.onlineView = nil
+    self.offlineNoticeShown = false
+    self.lobby = LobbyScreen(self.online, {
+        openGame = function(id) self:openOnlineGame(id) end,
+        close = function() self:closeLobby() end,
+    })
+    self.online:setListener({
+        inboxChanged = function() self.lobby:refresh() end,
+        lobbyChanged = function() self.lobby:refresh() end,
+        gameMoves = function(_, moves) self:onOnlineMoves(moves) end,
+        gameReset = function(view, moves) self:showOnlineGame(view, moves) end,
+        gameStatus = function(view) self:onOnlineStatus(view) end,
+        error = function(err, what) self:onOnlineError(err, what) end,
+    })
+    GameLoop.addUpdater(function()
+        transport:update()
+        self.online:update()
+    end)
+end
+
+-- at launch: mention online games waiting on the player (from the last
+-- list fetched; the network isn't used until the lobby is opened)
+function ChessViewModel:announceOnlineTurns()
+    local n = self.online:yourTurnCount()
+    if n == 0 then return end
+    playdate.timer.performAfterDelay(2500, function()
+        if self.chessGame.remote or self.lobby:isShowing() then return end
+        self.toast:show(("Your turn in %d online game%s"):format(n, n == 1 and "" or "s"), 90)
+    end)
+end
+
+-- after sleep or the system menu: ask the server for news now
+function ChessViewModel:onResume()
+    self.online:pollSoon()
+end
+
+function ChessViewModel:showLobby()
+    if self.endGameDialog and self.endGameDialog:isShowing() then
+        self.endGameDialog:dismiss()
+    end
+    if self.chessGame.remote then
+        -- stop following the game on the board
+        self.online:closeGame()
+    end
+    self.lobby:show()
+end
+
+-- B in the lobby: back to the game on this Playdate
+function ChessViewModel:closeLobby()
+    self.lobby:hide()
+    if self.chessGame.remote then
+        -- the saved game (loadPrevGame sets two-player itself), seen from
+        -- the side it was played from
+        self.twoPlayer = self.settings:get(SettingKeys.twoPlayer) == true
+        local white = self.localGameWasWhite
+        if white == nil then
+            white = self.twoPlayer or self.settings:get(SettingKeys.isUserWhite) ~= false
+        end
+        self.localGameWasWhite = nil
+        self:newGame(white, true)
+    else
+        self.online:setMode("off")
+    end
+end
+
+---@param id string
+function ChessViewModel:openOnlineGame(id)
+    if not self.chessGame.remote then
+        -- keep the game on this Playdate to come back to
+        self:saveGame()
+        self.localGameWasWhite = self.isUserWhite
+    end
+    self.lobby:hide()
+    local active = assert(self.online:openGame(id))
+    self:showOnlineGame(active.view, active.moves)
+end
+
+-- put an online game on the board, replaying its moves into the history
+---@param view GameView
+---@param moves string[]
+function ChessViewModel:showOnlineGame(view, moves)
+    if self.endGameDialog and self.endGameDialog:isShowing() then
+        self.endGameDialog:dismiss()
+    end
+    self.endGameDialog = nil
+    self.gameNumber += 1
+    self.computerStartPending = false
+    self.debugPanel:hide()
+
+    local white = view.myColor ~= "black"
+    if white ~= self.isUserWhite then
+        self.isUserWhite = white
+        self:changeColor()
+    end
+    self.chessGame:startRemoteGame(white)
+    self.history:reset(self.chessGame:getBoard())
+    for _, uci in ipairs(moves) do
+        local move = self.chessGame:applyRemoteMove(uci)
+        if move == nil then break end
+        self.history:push(move, self.chessGame:getBoard(), self.chessGame:getLastMoveText())
+    end
+    self.boardGrid:clear()
+    self.capturedPieces:clear()
+    self.moveGrid:clear()
+    self.progressBar:hide()
+    self.toast:dismiss()
+    self:applyOnlineView(view)
+    self:refreshViews()
+    if self.undoMenuItem then
+        self.undoMenuItem:setTitle("game options")
+    end
+    self.isGameReady = true
+end
+
+-- leave the online game on the board (before a game on this Playdate)
+function ChessViewModel:exitOnlineGame()
+    self.online:closeGame()
+    self.online:setMode("off")
+    self.onlineStatus:hide()
+    self.onlineView = nil
+    self.chessGame:endRemoteGame()
+    if self.undoMenuItem then
+        self.undoMenuItem:setTitle("undo move")
+    end
+end
+
+-- the server's view of the game on the board: who's playing, whether it's
+-- over, and the panel beside the board
+---@param view GameView
+function ChessViewModel:applyOnlineView(view)
+    self.onlineView = view
+    -- no moves until someone joins, nor after the game ends
+    self.chessGame.remotePaused = view.status ~= "active"
+    self.chessGame:setServerResult(view.status == "finished" and view.result or nil, view.reason)
+    self:showOnlineStatus()
+end
+
+function ChessViewModel:showOnlineStatus()
+    local active = self.online:activeGame()
+    if active and self.chessGame.remote then
+        self.onlineStatus:showGame(active.view, self.online:hasPendingMove())
+    end
+end
+
+-- the opponent's moves arrived
+---@param moves string[]
+function ChessViewModel:onOnlineMoves(moves)
+    if not self.chessGame.remote then return end
+    self.offlineNoticeShown = false
+    if self.history:viewLatest() then
+        self:refreshViews()
+    end
+    for _, uci in ipairs(moves) do
+        local move = self.chessGame:applyRemoteMove(uci)
+        if move == nil then
+            -- out of step with the server: reload the whole game
+            self.online:refreshGame(true)
+            return
+        end
+        self.boardGrid:clearSelection()
+        self:addMoveToHistory(move)
+    end
+    playSoundForGame(self.chessGame)
+end
+
+-- the game's state changed on the server (joined, ended, draw offered...)
+---@param view GameView
+function ChessViewModel:onOnlineStatus(view)
+    if not self.chessGame.remote then return end
+    self.offlineNoticeShown = false
+    local before = self.onlineView
+    local wasOver = self.chessGame:isGameOver()
+    self:applyOnlineView(view)
+    if before and before.status == "waiting" and view.status == "active" then
+        self.toast:show((view.opponent or "Someone") .. " joined!", 60)
+        playGameStartSound()
+    end
+    if view.drawOffer == "opponent" and (before == nil or before.drawOffer ~= "opponent") then
+        self.toast:show((view.opponent or "Your opponent") .. " offers a draw.\nMenu > game options", 120)
+    end
+    if not wasOver and self.chessGame:isGameOver() then
+        playSoundForGame(self.chessGame)
+        self:showEndGameDialog(self.chessGame:getStatus())
+    end
+end
+
+---@param err OnlineError?
+---@param what string
+function ChessViewModel:onOnlineError(err, what)
+    DebugLog.add("online error %s: %s (%s)", what, err and err.kind or "?", err and err.message or "")
+    if err == nil then return end
+    local text
+    if err.kind == "offline" then
+        if self.offlineNoticeShown then
+            self:showOnlineStatus()
+            return
+        end
+        self.offlineNoticeShown = true
+        text = "Can't reach the server.\nTrying again..."
+    elseif err.kind == "auth" then
+        text = "Please choose your name again\nin the lobby."
+    else
+        text = err.message
+    end
+    if self.lobby:isShowing() then
+        self.lobby:setMessage((text:gsub("\n", " ")))
+    elseif self.chessGame.remote then
+        self.toast:show(text, 90)
+        self:showOnlineStatus()
+    end
+end
+
+-- A on the board when it isn't the player's turn online
+function ChessViewModel:explainOnlineWait()
+    local view = self.onlineView
+    if view and view.status == "waiting" then
+        self.toast:show(view.visibility == "private" and ("Waiting for a friend to join.\nCode: " .. view.code)
+            or "Waiting for someone to join.", 60)
+    elseif self.online:hasPendingMove() then
+        self.toast:show("Sending your move...", 30)
+    else
+        self.toast:show("Waiting for " .. (view and view.opponent or "your opponent") .. ".", 30)
+    end
+end
+
+-- Menu > game options in an online game
+---@return ChoiceDialog?
+function ChessViewModel:showOnlineOptions()
+    local view = self.onlineView
+    if view == nil then return nil end
+    local choices = {} ---@type Choice[]
+    local function add(label, action)
+        choices[#choices + 1] = { label = label, run = action }
+    end
+    local function done(err)
+        if err == nil then self:showOnlineStatus() end
+    end
+    if view.status == "waiting" then
+        add("Cancel this game", function()
+            self.online:cancelGame(view.id, function(err)
+                if err == nil then self:showLobby() end
+            end)
+        end)
+    elseif view.status == "active" then
+        if view.drawOffer == "opponent" then
+            add("Accept draw", function() self.online:draw("accept", done) end)
+            add("Decline draw", function() self.online:draw("decline", done) end)
+        elseif view.drawOffer == nil then
+            add("Offer a draw", function()
+                self.online:draw("offer", function(err)
+                    if err == nil then self.toast:show("Draw offered.", 45) end
+                end)
+            end)
+        end
+        add("Resign", function()
+            local confirm = ChoiceDialog("Resign?", {
+                { label = "Keep playing", run = function() end },
+                { label = "Resign", run = function() self.online:resign(done) end },
+            })
+            self.lastChoiceDialog = confirm
+            confirm:show()
+        end)
+    end
+    add("Back to lobby", function() self:showLobby() end)
+    local dialog = ChoiceDialog("Online Game", choices)
+    self.lastChoiceDialog = dialog
+    dialog:show()
+    return dialog
+end
+
 function ChessViewModel:setupMenu()
     local menu = playdate.getSystemMenu()
     
@@ -634,7 +961,14 @@ function ChessViewModel:setupMenu()
         self:showNewGameDialog()
     end)
 
-    menu:addMenuItem("undo move", function()
+    self.undoMenuItem = menu:addMenuItem("undo move", function()
+        if self.lobby:isShowing() then
+            return
+        end
+        if self.chessGame.remote then
+            self:showOnlineOptions()
+            return
+        end
         if self.chessGame:isThinking() then
             self.toast:show("Wait for computers move.",30)
             return
@@ -648,14 +982,20 @@ function ChessViewModel:showEndGameDialog(status)
     if self.endGameDialog and self.endGameDialog:isShowing() then
         self.endGameDialog:dismiss()
     end
-    local endGameDialog = Dialog(200, 120, nil, nil, nil, nil, "Ⓐ New Game\nⒷ Dismiss")
+    local remote = self.chessGame.remote
+    local endGameDialog = Dialog(200, 120, nil, nil, nil, nil,
+        remote and "Ⓐ Online Lobby\nⒷ Dismiss" or "Ⓐ New Game\nⒷ Dismiss")
     self.endGameDialog = endGameDialog
     endGameDialog:setButtonCallbacks(
         -- a button clicked
         function ()
+            endGameDialog:dismiss()
+            if remote then
+                self:showLobby()
+                return
+            end
             -- same kind of game again (two-player games start with white)
             self:newGame(self.twoPlayer or self.settings:get(SettingKeys.isUserWhite) ~= false, false)
-            endGameDialog:dismiss()
         end,
 
         -- b button clicked
@@ -667,21 +1007,14 @@ function ChessViewModel:showEndGameDialog(status)
     endGameDialog:show()
 end
 
--- new game: against the computer (then pick a side) or two players
----@return Dialog
+-- new game: against the computer (then pick a side), two players, or online
+---@return ChoiceDialog
 function ChessViewModel:showNewGameDialog()
-    local dialog = Dialog(200, 120, nil, 130, "New Game", nil, "Ⓐ vs Computer\nⒷ Two Players")
-    dialog:setOffsets(nil, nil, 15, 45, 60, 70)
-    dialog:setButtonCallbacks(
-        function ()
-            dialog:dismiss()
-            self.lastDialog = self:showChooseColorDialog()
-        end,
-        function ()
-            dialog:dismiss()
-            self:startTwoPlayerGame()
-        end
-    )
+    local dialog = ChoiceDialog("New Game", {
+        { label = "vs Computer", run = function() self.lastDialog = self:showChooseColorDialog() end },
+        { label = "Two Players", run = function() self:startTwoPlayerGame() end },
+        { label = "Online", run = function() self:showLobby() end },
+    })
     dialog:show()
     return dialog
 end
