@@ -7,6 +7,8 @@ import 'ui/CapturedPieces'
 import 'ui/MoveGrid'
 import 'ui/Toast'
 import 'ui/Dialog'
+import 'ui/DebugPanel'
+import 'debug/DebugLog'
 import 'helper/Utils'
 import 'helper/SoundHelper'
 import 'helper/Settings'
@@ -29,6 +31,9 @@ local GAME_DIFFICULTY = {
     ["level 6"] = { 8, 64, "looks about 10 moves ahead" },
 }
 
+-- the user's piece slides for 200 ms; the computer starts after it lands
+local USER_MOVE_LANDS_MS <const> = 300
+
 class('ChessViewModel').extends()
 
 function ChessViewModel:init()
@@ -41,7 +46,11 @@ function ChessViewModel:init()
         [SettingKeys.isUserWhite] = true
     })
     self.difficulty = self.settings:get(SettingKeys.difficulty)
-    self.isUserWhite = self.settings:get(SettingKeys.isUserWhite)
+    if GAME_DIFFICULTY[self.difficulty] == nil then
+        -- e.g. settings from an older version of the game
+        self.difficulty = "level 1"
+    end
+    self.isUserWhite = self.settings:get(SettingKeys.isUserWhite) ~= false
 
     -- setup UI
     self.boardGrid = BoardGrid(self.isUserWhite)
@@ -66,10 +75,106 @@ function ChessViewModel:init()
         return self.chessGame:legalTargets(square)
     end)
 
-    -- self:showChooseColorDialog()
+    -- B opens the debug panel (see ui/DebugPanel.lua)
+    self.debugPanel = DebugPanel(
+        function() return self:debugInfo() end,
+        function() return self:debugActions() end)
 
+    -- bumped by every new game, so delayed actions from an old game are ignored
+    self.gameNumber = 0
+
+    -- safety net: if it's ever the computer's turn and nothing is making it
+    -- move, start its turn (and log it, since it means there's a bug)
+    self.turnWatchdog = playdate.timer.keyRepeatTimerWithDelay(1000, 1000, function()
+        local game = self.chessGame
+        if self.isGameReady and not self.computerStartPending and game:isComputersTurn()
+            and not game:isComputerThinking() and not game:isGameOver() then
+            DebugLog.add("WARNING computer's turn was stuck; starting it")
+            self:getComputersMove()
+        end
+    end)
+
+    DebugLog.add("launch: level %s, user plays %s", self.difficulty, self.isUserWhite and "white" or "black")
     self:newGame(self.isUserWhite, true)
     self:setupMenu()
+end
+
+-- live state for the debug panel
+function ChessViewModel:debugInfo()
+    local game = self.chessGame
+    local level = GAME_DIFFICULTY[self.difficulty]
+    local turn = game:isComputersTurn() and "computer" or "you"
+    local thinking = ""
+    if game:isComputerThinking() and game.thinkingSince then
+        thinking = (" - thinking %.1fs"):format((playdate.getCurrentTimeMilliseconds() - game.thinkingSince) / 1000)
+    elseif game:isComputersTurn() and not game:isGameOver() then
+        thinking = " - NOT THINKING"
+    end
+    local s = game.lastSearch
+    local last = "none yet"
+    if s then
+        last = (s.source or "?") .. " " .. tostring(s.move)
+        if s.depth then
+            last = last .. (" depth %d, score %d, %d nodes, %d ms, %d slices"):format(s.depth, s.score, s.nodes, s.ms, s.slices or 0)
+        end
+    end
+    local info = {
+        ("Turn: %s (you play %s)%s"):format(turn, self.isUserWhite and "white" or "black", thinking),
+        ("Status: %s  moves: %d  %s: %ss, depth %d"):format(game:getStatus(), game.game:moveCount(),
+            self.difficulty, tostring(level[1]), level[2]),
+        "Last computer move: " .. last,
+        ("FPS: %d  Lua memory: %d KB  viewing move %d of %d"):format(playdate.getFPS(),
+            math.floor(collectgarbage("count")), self.history:getViewIndex(), self.history:length()),
+        "FEN: " .. game.game:fen(),
+    }
+    for _, line in ipairs(DebugLog.recent(2)) do
+        info[#info + 1] = "log " .. line
+    end
+    return info
+end
+
+-- start from a position (debug panel); the computer moves if it's its turn
+function ChessViewModel:loadPosition(fen)
+    if self.chessGame:isComputerThinking() then
+        return "wait for the computer"
+    end
+    self.chessGame:loadFen(fen)
+    self.history:reset(self.chessGame:getBoard())
+    self.boardGrid:clear()
+    self:refreshViews()
+    DebugLog.add("loaded position %s", fen)
+    if self.chessGame:isComputersTurn() and not self.chessGame:isGameOver() then
+        self:getComputersMove()
+    end
+    return "loaded"
+end
+
+-- actions for the debug panel: {label, run}; run returns a short message
+function ChessViewModel:debugActions()
+    -- positions from the user's side: white pieces if the user plays white
+    local function position(whiteFen, blackFen)
+        return function() return self:loadPosition(self.isUserWhite and whiteFen or blackFen) end
+    end
+    return {
+        { label = "Computer: move now", run = function()
+            if not self.chessGame:isComputersTurn() then return "it's your turn" end
+            if self.chessGame:isComputerThinking() then return "already thinking" end
+            self:getComputersMove()
+            return "computer is thinking"
+        end },
+        { label = "Position: you have mate in one", run = position(
+            "7k/4Q3/2P3K1/8/8/8/8/8 w - - 0 1", "8/8/8/8/8/2p3k1/4q3/7K b - - 0 1") },
+        { label = "Position: you can promote a pawn", run = position(
+            "7b/P7/K7/8/8/8/7k/8 w - - 0 1", "8/7K/8/8/8/k7/p7/7B b - - 0 1") },
+        { label = "Position: both sides can castle", run = position(
+            "r3k2r/pppppppp/8/8/8/8/PPPPPPPP/R3K2R w KQkq - 0 1", "r3k2r/pppppppp/8/8/8/8/PPPPPPPP/R3K2R b KQkq - 0 1") },
+        { label = "Position: computer has mate in one", run = position(
+            "7K/4q3/2p3k1/8/8/8/8/8 b - - 0 1", "8/8/8/8/8/2P3K1/4Q3/7k w - - 0 1") },
+        { label = "Clear the saved game", run = function()
+            self.gameSave:delete()
+            return "save deleted"
+        end },
+    }
 end
 
 function ChessViewModel:changeColor()
@@ -80,6 +185,8 @@ end
 function ChessViewModel:newGame(isUserWhite, gameJustLaunched)
     -- false until the engine is initialized and any saved game is restored
     self.isGameReady = false
+    self.gameNumber += 1
+    self.computerStartPending = false
 
     if gameJustLaunched then
         self.toast:show("Loading chess engine", 300, true)
@@ -152,6 +259,7 @@ function ChessViewModel:addMoveToHistory(move, onAnimationDone)
 end
 
 function ChessViewModel:getComputersMove()
+    DebugLog.add("getComputersMove (computer's turn: %s)", tostring(self.chessGame:isComputersTurn()))
     self.progressBar:show()
     self.chessGame:moveComputer(
         -- onProgressCallback
@@ -180,12 +288,20 @@ function ChessViewModel:getUsersMove()
     if not result then
         return false
     end
-    -- once the user's piece has landed, the computer replies (or the
-    -- game is over)
-    self:addMoveToHistory(self.chessGame:getUsersMove(), function()
+    self:addMoveToHistory(self.chessGame:getUsersMove())
+
+    -- Once the user's piece has landed, the computer replies (or the game
+    -- is over). A timer rather than the slide animation's callback: a
+    -- redraw during the slide (e.g. cranking) removes the piece and its
+    -- callback, which left the computer's turn never starting.
+    local gameNumber = self.gameNumber
+    self.computerStartPending = true
+    playdate.timer.performAfterDelay(USER_MOVE_LANDS_MS, function()
+        if gameNumber ~= self.gameNumber then return end
+        self.computerStartPending = false
         if self.chessGame:isGameOver() then
             self:showEndGameDialog(self.chessGame:getStatus())
-        else
+        elseif self.chessGame:isComputersTurn() then
             self:getComputersMove()
         end
     end)
@@ -228,8 +344,10 @@ end
 -- returns false if the save can't be loaded (e.g. from an older version)
 function ChessViewModel:loadPrevGame()
     if not self.chessGame:initFromSavedTable(self.gameSave:get(GAME_SAVE_KEYS.ChessGame)) then
+        DebugLog.add("saved game can't be loaded (older version?)")
         return false
     end
+    DebugLog.add("loaded saved game, %d moves", self.chessGame.game:moveCount())
 
     local history = GameHistory.fromSavedTable(self.gameSave:get(GAME_SAVE_KEYS.History))
     if history == nil or history:getLatestBoard() ~= self.chessGame:getBoard() then
@@ -303,9 +421,22 @@ function ChessViewModel:setupInputHandler()
                 self:showEndGameDialog(self.chessGame:getStatus())
                 return
             end
+
+            if self.chessGame:isComputersTurn() then
+                -- the computer should be thinking already; if its turn was
+                -- somehow dropped, start it again rather than leave the
+                -- player stuck
+                self.toast:show("Wait for computers move.", 30)
+                self:getComputersMove()
+                return
+            end
         
             self:gameStateMachine()
 		end,
+
+        BButtonDown = function ()
+            self.debugPanel:toggle()
+        end,
 
         cranked = function (change, acceleratedChange)
             if self.chessGame:isGameLoading() then

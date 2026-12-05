@@ -21,6 +21,7 @@ import 'engine/numbfish/NumbfishNotation'
 import 'engine/numbfish/NumbfishGame'
 import 'engine/numbfish/NumbfishBook'
 import 'game/Board'
+import 'debug/DebugLog'
 
 local DEBUG <const> = false
 local NF <const> = Numbfish
@@ -112,6 +113,7 @@ function ChessGame:newGame(isUserWhite, onProgressCallback, onDoneCallback)
     self.isUserWhite = isUserWhite
     self:resetState(NF.Game.new())
     ethereal.newGame()
+    DebugLog.add("new game, user plays %s", isUserWhite and "white" or "black")
     self.gameLoading = true
     local loading = coroutine.create(function()
         self.gameLoading = false
@@ -127,8 +129,13 @@ function ChessGame:moveUser(from, to)
     if from == "" or to == "" then
         return false
     end
+    -- the user only moves their own pieces, on their own turn
+    if self:isComputersTurn() or self.computerThinking then
+        return false
+    end
     local uci = from .. to
     local check = self.game:checkMove(uci)
+    DebugLog.add("user %s: %s", uci, check)
     if check ~= NF.MOVE_CHECK.LEGAL then
         self.illegalMoveLeavesKingInCheck = check == NF.MOVE_CHECK.LEAVES_KING_IN_CHECK
         return false
@@ -159,22 +166,34 @@ end
 -- Ethereal's best move within the time and depth limits. Runs inside a
 -- coroutine: the search thinks for THINK_SLICE_MS, then yields so the game
 -- can draw a frame, and continues where it left off on the next resume.
+-- Also records how the move was found in self.lastSearch (debug panel).
 function ChessGame:chooseComputerMove()
     if self.book then
         local bookMove = self.book:pickMove(self.game)
         if bookMove then
+            self.lastSearch = { source = "book", move = bookMove }
             return bookMove
         end
     end
     local moves = table.concat(self.game.moves, " ")
-    if not ethereal.startSearch(self.game.startFen, moves, math.floor(self.thinkSeconds * 1000), self.maxDepth) then
+    local timeLimit = math.floor(self.thinkSeconds * 1000)
+    if not ethereal.startSearch(self.game.startFen, moves, timeLimit, self.maxDepth) then
+        DebugLog.add("ERROR engine search didn't start (%d moves)", #self.game.moves)
+        self.lastSearch = { source = "fallback (search didn't start)" }
         return self.game:legalMoves()[1]
     end
+    local slices = 0
     while true do
         local move, depth, score, nodes, ms = ethereal.stepSearch(THINK_SLICE_MS)
+        slices += 1
         if move ~= false then
-            printDebug(("ChessGame: ethereal %s depth %s score %s nodes %s in %s ms")
-                :format(tostring(move), tostring(depth), tostring(score), tostring(nodes), tostring(ms)), DEBUG)
+            self.lastSearch = {
+                source = move and "engine" or "fallback (no result)",
+                move = move, depth = depth, score = score, nodes = nodes, ms = ms, slices = slices,
+            }
+            if move == nil then
+                DebugLog.add("ERROR engine returned no move")
+            end
             return move or self.game:legalMoves()[1]
         end
         coroutine.yield()
@@ -182,6 +201,11 @@ function ChessGame:chooseComputerMove()
 end
 
 function ChessGame:moveComputer(onProgressCallback, onDoneCallback)
+    if self.computerThinking then
+        -- already on it (e.g. A pressed while the user's piece was landing)
+        DebugLog.add("computer move requested again while thinking (ignored)")
+        return
+    end
     self.lastMove = nil
     self.illegalMoveLeavesKingInCheck = false
     local thinking
@@ -190,8 +214,13 @@ function ChessGame:moveComputer(onProgressCallback, onDoneCallback)
         thinking = coroutine.create(function() end)
     else
         self.computerThinking = true
+        self.thinkingSince = playdate.getCurrentTimeMilliseconds()
+        DebugLog.add("computer thinking (limit %ss, depth %d)", tostring(self.thinkSeconds), self.maxDepth)
         thinking = coroutine.create(function()
             local uci = self:chooseComputerMove()
+            local s = self.lastSearch or {}
+            DebugLog.add("computer plays %s (%s%s)", tostring(uci), s.source or "?",
+                s.depth and (", depth %d, %d nodes, %d ms"):format(s.depth, s.nodes, s.ms) or "")
             self:playMove(uci, false)
             self.computerThinking = false
         end)
@@ -277,8 +306,11 @@ function ChessGame:getBoard()
 end
 
 -- legal destination squares ("e4") for the piece on a square, if it's the
--- side to move's
+-- user's turn and the user's piece
 function ChessGame:legalTargets(square)
+    if self:isComputersTurn() or self.computerThinking then
+        return {}
+    end
     return self.game:legalTargets(square)
 end
 

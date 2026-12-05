@@ -214,3 +214,90 @@ SimTest.add("app: history survives save and load", function()
     expectSpritesMatchBoard("loaded game, one step back")
     vm.history:viewLatest()
 end)
+
+-- what a player does: change the difficulty, start a new game from the
+-- menu, and expect the computer to answer at that level
+SimTest.add("app: computer replies at level 4 after a new game as white", function()
+    startAppGame(true)
+    vm.chessGame:setDifficulty({ 2, 5 })   -- level 4
+    vm:newGame(true, false)
+    waitForGameReady()
+    userMove("e2", "e4")
+    waitForComputerReply()
+    SimTest.expectEq(vm.history:length(), 2, "computer answered e4")
+    SimTest.expect(not vm.chessGame:isComputersTurn(), "back to the user")
+end)
+
+SimTest.add("app: computer opens at level 6 as white when the user plays black", function()
+    startAppGame(true)
+    vm.chessGame:setDifficulty({ 8, 64 })  -- level 6
+    vm:newGame(false, false)
+    waitForGameReady()
+    waitForComputerReply()
+    SimTest.expectEq(vm.history:length(), 1, "computer opened")
+    userMove("e7", "e5")
+    waitForComputerReply()
+    SimTest.expectEq(vm.history:length(), 3, "computer answered e5")
+    vm.chessGame:setDifficulty({ 1, 1 })
+end)
+
+local function runDebugAction(label)
+    for i, action in ipairs(vm:debugActions()) do
+        if action.label == label then
+            vm.debugPanel.selected = i
+            vm.debugPanel:runSelected()
+            return vm.debugPanel.message
+        end
+    end
+    error("no debug action " .. label)
+end
+
+SimTest.add("app: debug panel shows state and runs actions", function()
+    startAppGame(true)
+    vm.debugPanel:toggle()
+    SimTest.expect(vm.debugPanel:isShowing(), "B opens the panel")
+    local info = vm:debugInfo()
+    SimTest.expect(#info >= 5, "info lines")
+    SimTest.expect(info[1]:find("Turn: you", 1, true) ~= nil, "it's the user's turn: " .. info[1])
+    SimTest.screenshot("07_debug_panel")
+
+    SimTest.expectEq(runDebugAction("Computer: move now"), "it's your turn", "no computer move on the user's turn")
+
+    runDebugAction("Position: you have mate in one")
+    SimTest.expectEq(vm.chessGame:getStatus(), GAME_STATUS.NEW_GAME, "position loaded")
+    vm.debugPanel:toggle()
+    SimTest.expect(not vm.debugPanel:isShowing(), "B closes the panel")
+    userMove("e7", "g7")
+    SimTest.waitFrames(15)
+    SimTest.expectEq(vm.chessGame:getStatus(), GAME_STATUS.USER_WON, "user mates")
+
+    vm.debugPanel:toggle()
+    runDebugAction("Position: computer has mate in one")
+    vm.debugPanel:toggle()
+    -- (Ethereal may pick a slower mate at low depth, so don't insist on mate)
+    SimTest.waitUntil(function()
+        local last = vm.chessGame:getLastMove()
+        return last ~= nil and not last.byUser and not vm.chessGame:isComputerThinking()
+    end, 30, "computer's move")
+    SimTest.expect(vm.chessGame.lastSearch ~= nil and vm.chessGame.lastSearch.source == "engine", "found by the engine")
+    SimTest.expect(vm:debugInfo()[3]:find("engine", 1, true) ~= nil, "panel shows the search: " .. vm:debugInfo()[3])
+
+    local saved = playdate.datastore.read("debuglog")
+    SimTest.expect(saved ~= nil and #saved.lines > 3, "debug log saved")
+end)
+
+-- the computer's turn must not depend on the user's piece finishing its
+-- slide: cranking back right after a move redraws that square
+SimTest.add("app: computer still replies if the board is cranked during the move animation", function()
+    startAppGame(true)
+    local logLines = #DebugLog.lines
+    userMove("e2", "e4")
+    vm:stepHistory(-1)   -- crank back before the pawn lands
+    vm:stepHistory(1)
+    waitForComputerReply()
+    SimTest.expectEq(vm.history:length(), 2, "computer answered")
+    -- answered by the normal path, not rescued by the stuck-turn watchdog
+    for i = logLines + 1, #DebugLog.lines do
+        SimTest.expect(not DebugLog.lines[i]:find("stuck", 1, true), "no stuck turn: " .. DebugLog.lines[i])
+    end
+end)
