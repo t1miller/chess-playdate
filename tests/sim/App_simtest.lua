@@ -58,6 +58,17 @@ local function expectSpritesMatchBoard(description)
     end
 end
 
+-- the index of the choice with this label in a list dialog
+---@param dialog ChoiceDialog
+---@param label string
+---@return integer
+local function choiceIndex(dialog, label)
+    for i, choice in ipairs(dialog.choices) do
+        if choice.label == label then return i end
+    end
+    error("no choice " .. label)
+end
+
 local function startAppGame(isUserWhite)
     if vm == nil then
         vm = ChessViewModel()
@@ -460,8 +471,13 @@ SimTest.add("app: a two-player game is saved and loaded as one", function()
     SimTest.expect(not vm.chessGame:isComputersTurn(), "no computer turn")
 end)
 
-SimTest.add("app: the new game dialog offers the computer or two players", function()
+SimTest.add("app: the new game dialog offers the computer, two players or puzzles", function()
     startAppGame(true)
+    -- the choices
+    local labels = {}
+    for i, choice in ipairs(vm:showNewGameDialog().choices) do labels[i] = choice.label end
+    vm.lastChoiceDialog:dismiss()
+    SimTest.expectEq(table.concat(labels, ", "), "vs Computer, Two Players, Online, Puzzles, Learning mode, About", "choices")
     -- second choice: two players
     local dialog = vm:showNewGameDialog()
     dialog:choose(2)
@@ -475,6 +491,7 @@ SimTest.add("app: the new game dialog offers the computer or two players", funct
     computerDialog:choose(1)
     vm.lastChoiceDialog:choose(1)
     local sideDialog = assert(vm.lastDialog, "side dialog shown")
+    ---@cast sideDialog Dialog
     SimTest.expect(sideDialog:isShowing(), "asks which side")
     sideDialog.dialogBoxInputHandler.BButtonDown()
     waitForGameReady()
@@ -914,16 +931,16 @@ SimTest.add("app: learning mode shows what the computer considers and why it mov
     startAppGame(true)
     -- turned on from the new game list, which stays open on it
     local dialog = vm:showNewGameDialog()
-    SimTest.expectEq(dialog.choices[4].label, "Learning mode", "the switch")
-    SimTest.expectEq(dialog.choices[4].detail, vm.learningMode and "On" or "Off", "shows its state")
+    local switch = choiceIndex(dialog, "Learning mode")
+    SimTest.expectEq(dialog.choices[switch].detail, vm.learningMode and "On" or "Off", "shows its state")
     dialog:dismiss()
     if vm.learningMode then vm:setLearningMode(false) end
-    vm:showNewGameDialog():choose(4)
+    vm:showNewGameDialog():choose(switch)
     SimTest.expect(vm.learningMode, "on")
     SimTest.expectEq(vm.settings:get(SettingKeys.learningMode), true, "remembered")
     local again = assert(vm.lastChoiceDialog)
-    SimTest.expect(again:isShowing() and again.selected == 4, "list still open on the switch")
-    SimTest.expectEq(again.choices[4].detail, "On", "now on")
+    SimTest.expect(again:isShowing() and again.selected == switch, "list still open on the switch")
+    SimTest.expectEq(again.choices[switch].detail, "On", "now on")
     SimTest.waitFrames(2)
     SimTest.screenshot("41_learning_mode_switch")
     again:dismiss()
@@ -947,4 +964,207 @@ SimTest.add("app: learning mode shows what the computer considers and why it mov
 
     vm:setLearningMode(false)
     vm.chessGame:setDifficulty(before)
+end)
+
+------------------------------------------------------------------------------
+-- puzzles
+------------------------------------------------------------------------------
+
+-- open the puzzles the way the player does: menu, new game, Puzzles, a level
+local function openPuzzles(levelIndex, screenshot)
+    local dialog = vm:showNewGameDialog()
+    dialog:choose(choiceIndex(dialog, "Puzzles"))
+    local levels = assert(vm.lastDialog, "level dialog shown")
+    ---@cast levels ChoiceDialog
+    SimTest.expect(levels:isShowing(), "level dialog showing")
+    SimTest.expectEq(#levels.choices, 3, "easy, medium, hard")
+    if screenshot then
+        SimTest.waitFrames(2)
+        SimTest.screenshot(screenshot)
+    end
+    levels:choose(levelIndex)
+end
+
+-- wait for the opponent's move (setup or reply): the player's turn again
+local function waitForPuzzleTurn()
+    SimTest.waitUntil(function() return vm.puzzle and vm.puzzle:isSolversTurn() end, 5, "the player's turn")
+    SimTest.waitFrames(15)
+end
+
+local function expectedMove()
+    return assert(vm.puzzle.session:expectedMove(), "a move is expected")
+end
+
+-- a legal move for the player that isn't the solution (and isn't mate)
+local function wrongMove()
+    local want = expectedMove()
+    for _, uci in ipairs(vm.chessGame.game:legalMoves()) do
+        local san = vm.chessGame:describeMove(uci) or ""
+        if uci ~= want and #uci == 4 and not san:find("#", 1, true) then
+            return uci
+        end
+    end
+    error("no wrong move")
+end
+
+local function resetPuzzleProgress()
+    for _, level in ipairs(PUZZLE_LEVELS) do
+        vm.puzzleBook:setNext(level, 1)
+    end
+end
+
+SimTest.add("app: puzzles: solve an easy puzzle; the game in progress is kept", function()
+    startAppGame(true)
+    resetPuzzleProgress()
+    userMove("d2", "d4")
+    waitForComputerReply()
+    local gameMoves = vm.chessGame.game:moveCount()
+    -- (the settings may say black from an earlier test: the save decides)
+    vm.settings:set(SettingKeys.isUserWhite, false)
+
+    openPuzzles(1)
+    SimTest.expect(vm.puzzle ~= nil, "in puzzle mode")
+    SimTest.expectEq(vm.puzzle.level, "easy", "easy level")
+    SimTest.expectEq(vm.puzzle.index, 1, "first puzzle")
+    SimTest.expect(vm.puzzleBook:isActive(), "puzzle mode is remembered")
+    waitForPuzzleTurn()
+    local session = assert(vm.puzzle.session)
+    SimTest.expectEq(vm.isUserWhite, session:isSolverWhite(), "board turned to the solver's side")
+    SimTest.expectEq(vm.history:length(), 1, "the setup move was played")
+    SimTest.expect(not vm.chessGame:isComputersTurn(), "player's turn")
+    expectSpritesMatchBoard("puzzle start")
+    SimTest.screenshot("10_puzzle_start")
+
+    -- saving now (as on quitting) must leave the game's save alone
+    vm:saveGame()
+    while not session:isSolved() do
+        local uci = expectedMove()
+        userMove(uci:sub(1, 2), uci:sub(3, 4))
+        if not session:isSolved() then
+            waitForPuzzleTurn()
+        end
+    end
+    SimTest.waitUntil(function() return vm.puzzle.solvedDialog and vm.puzzle.solvedDialog:isShowing() end, 5, "solved dialog")
+    SimTest.expectEq(vm.puzzle.solvedDialog.description, "First try", "solved cleanly")
+    SimTest.screenshot("11_puzzle_solved")
+    local progress = vm.puzzleBook:levelProgress("easy")
+    SimTest.expectEq(progress.next, 2, "on to puzzle 2")
+    SimTest.expectEq(progress.solved, 1, "one solved")
+    SimTest.expectEq(progress.clean, 1, "solved cleanly")
+
+    -- B: look at the board; A brings the dialog back; its A: next puzzle
+    vm.puzzle.solvedDialog.dialogBoxInputHandler.BButtonDown()
+    SimTest.expect(not vm.puzzle.solvedDialog:isShowing(), "dialog closed")
+    press("A")
+    SimTest.expect(vm.puzzle.solvedDialog:isShowing(), "A shows it again")
+    vm.puzzle.solvedDialog.dialogBoxInputHandler.AButtonDown()
+    SimTest.expectEq(vm.puzzle.index, 2, "next puzzle")
+    waitForPuzzleTurn()
+
+    -- back to the game: same moves as before the puzzles
+    local dialog = vm:showNewGameDialog()
+    SimTest.expectEq(dialog.choices[1].label, "Back to Your Game", "can go back to the game")
+    dialog:choose(1)
+    waitForGameReady()
+    SimTest.expect(vm.puzzle == nil, "left puzzle mode")
+    SimTest.expect(not vm.puzzleBook:isActive(), "not remembered as in puzzles")
+    SimTest.expectEq(vm.chessGame.game:moveCount(), gameMoves, "the game in progress is back")
+    SimTest.expectEq(vm.history:length(), gameMoves, "with its history")
+    SimTest.expect(vm.isUserWhite, "as white")
+end)
+
+SimTest.add("app: puzzles: a wrong move is taken back; a hint shows the right one", function()
+    startAppGame(true)
+    resetPuzzleProgress()
+    openPuzzles(2, "14_puzzle_levels")
+    SimTest.expectEq(vm.puzzle.level, "medium", "medium level")
+    waitForPuzzleTurn()
+    local session = assert(vm.puzzle.session)
+    local before = vm.chessGame:getBoard()
+
+    local uci = wrongMove()
+    userMove(uci:sub(1, 2), uci:sub(3, 4))
+    SimTest.expectEq(session.mistakes, 1, "counted as a mistake")
+    SimTest.screenshot("12_puzzle_wrong_move")
+    SimTest.waitUntil(function() return vm.history:length() == 1 end, 5, "the take-back")
+    SimTest.expectEq(vm.chessGame:getBoard(), before, "taken back")
+    SimTest.expectEq(vm.history:length(), 1, "history taken back too")
+    expectSpritesMatchBoard("after the take-back")
+
+    press("B")
+    local want = expectedMove()
+    SimTest.expectEq(vm.boardGrid:getSelected(), want:sub(1, 2), "hint picks up the solution's piece")
+    SimTest.expectEq(vm.boardGrid:getCursorSquare(), want:sub(3, 4), "cursor on its target")
+    SimTest.expect(session.helped, "marked as helped")
+    SimTest.screenshot("13_puzzle_hint")
+    press("A")
+    SimTest.expectEq(vm.chessGame:getLastUci(), want, "A plays the hint")
+    SimTest.expectEq(session.ply, 3, "accepted")
+
+    -- skip the rest: counts as not solved
+    vm.puzzle:next()
+    local progress = vm.puzzleBook:levelProgress("medium")
+    SimTest.expectEq(progress.next, 2, "skipped to puzzle 2")
+    SimTest.expectEq(progress.solved, 0, "not counted as solved")
+end)
+
+SimTest.add("app: puzzles: switching levels, and no engine moves", function()
+    startAppGame(true)
+    resetPuzzleProgress()
+    openPuzzles(3)
+    SimTest.expectEq(vm.puzzle.level, "hard", "hard level")
+    waitForPuzzleTurn()
+    vm:startPuzzles("easy")                           -- the menu's level option
+    SimTest.expectEq(vm.puzzle.level, "easy", "switched to easy")
+    SimTest.expectEq(vm.puzzleBook:currentLevel(), "easy", "remembered")
+    waitForPuzzleTurn()
+    -- after a right move, the reply comes from the puzzle, not the engine
+    local session = assert(vm.puzzle.session)
+    vm.chessGame.lastSearch = nil
+    local uci = expectedMove()
+    userMove(uci:sub(1, 2), uci:sub(3, 4))
+    SimTest.waitFrames(60)
+    SimTest.expect(vm.chessGame.lastSearch == nil, "the engine never searched")
+    SimTest.expect(not vm.chessGame:isComputerThinking(), "nor is it thinking")
+    SimTest.expect(session:isSolved() or session:isSolversTurn(), "the puzzle carried on")
+    -- a new game leaves puzzle mode
+    vm:startComputerGame(true)
+    waitForGameReady()
+    SimTest.expect(vm.puzzle == nil, "left puzzle mode")
+    SimTest.expect(not vm.puzzleBook:isActive(), "not remembered as in puzzles")
+    SimTest.expectEq(vm.chessGame.game:moveCount(), 0, "a fresh game")
+end)
+
+SimTest.add("app: puzzles from a timed game in learning mode, and back to it", function()
+    startTimedGame("blitz", true)
+    vm:setLearningMode(true)
+    userMove("e2", "e4")
+    waitForComputerReply()
+    userMove("d2", "d4")
+    waitForComputerReply()
+    SimTest.expect(vm.clock ~= nil and vm.clock:isRunning(), "clocks running")
+    local whiteLeft = vm.clock:timeLeft("white")
+    local moves = vm.chessGame.game:moveCount()
+
+    openPuzzles(1)
+    waitForPuzzleTurn()
+    SimTest.expect(vm.puzzle ~= nil, "in puzzle mode")
+    SimTest.expect(vm.clock == nil and not isShown(vm.clockPanel), "no clocks in puzzles")
+    SimTest.expect(not isShown(vm.coachNote), "no learning-mode note in puzzles")
+    SimTest.expect(not vm.moveGrid.thinking, "no thinking dots")
+    SimTest.waitFrames(2)
+    SimTest.screenshot("15_puzzle_from_timed_game")
+
+    -- back to the game: its moves and clocks as they were
+    local dialog = vm:showNewGameDialog()
+    SimTest.expectEq(dialog.choices[1].label, "Back to Your Game", "can go back")
+    dialog:choose(1)
+    waitForGameReady()
+    SimTest.expect(vm.puzzle == nil, "left the puzzles")
+    SimTest.expectEq(vm.chessGame.game:moveCount(), moves, "the game's moves")
+    SimTest.expect(vm.clock ~= nil and vm.clock.control.key == "blitz", "its clocks")
+    SimTest.expect(math.abs(vm.clock:timeLeft("white") - whiteLeft) < 2000, "white's time kept")
+
+    vm:setLearningMode(false)
+    endTimedGames()
 end)
