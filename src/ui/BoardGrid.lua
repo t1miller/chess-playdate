@@ -23,8 +23,35 @@ local SELECT_SQUARE_Z <const> = -965
 -- Boards and moves from ChessGame are absolute (white at the bottom); when
 -- the user plays black the board is shown rotated 180 degrees. All
 -- flipping goes through squareToScreen / screenToSquare.
+---One sprite per square holding a piece: {sprite, piece character}.
+---@alias PieceSlot [Piece?, string?]
+
+---Draws the board, its pieces and move hints, and handles the d-pad cursor.
+---@class BoardGrid
+---@field isUserWhite boolean the board is shown from the user's side
+---@field board BoardString? the position being shown
+---@field clicked [integer, integer, SquareName, string][] the last two clicked cells: row, col, square, piece
+---@field emptySquare string
+---@field piecesSprites PieceSlot[][] [row][col]
+---@field rankAndFileSprites _Sprite[]
+---@field buttonTimer _Timer?
+---@field animateFromXY [integer, integer]? where the moved piece starts, while drawing
+---@field animationDoneCallback fun()?
+---@field moveHintProvider (fun(square: SquareName): SquareName[])?
+---@field availableMovesSprites Shape[]
+---@field selectedSquareSprite Shape
+---@field clickedSquareSprite Shape
+---@field rankAndFileFont _Font
+---@field borderOffset integer
+---@field boardWidth integer
+---@field borderXThickness integer
+---@field gridview _GridView
+---@field boardGridInputHandler table
+---@field backgroundSprite _Sprite
+
 class('BoardGrid').extends()
 
+---@param isUserWhite boolean
 function BoardGrid:init(isUserWhite)
 	BoardGrid.super.init(self)
 
@@ -83,6 +110,10 @@ function BoardGrid:init(isUserWhite)
 end
 
 -- screen row, column for an absolute square
+---@param file integer
+---@param rank integer
+---@return integer row
+---@return integer col
 function BoardGrid:squareToScreen(file, rank)
 	if self.isUserWhite then
 		return 9 - rank, file
@@ -92,6 +123,10 @@ function BoardGrid:squareToScreen(file, rank)
 end
 
 -- absolute file, rank for a screen row, column
+---@param row integer
+---@param col integer
+---@return integer file
+---@return integer rank
 function BoardGrid:screenToSquare(row, col)
 	if self.isUserWhite then
 		return col, 9 - row
@@ -104,6 +139,10 @@ end
 -- (backwards when reverse is true, e.g. when stepping back through
 -- history) and onAnimationDone is called when it lands.
 -- move = {fromFile, fromRank, toFile, toRank}
+---@param board BoardString
+---@param move Move?
+---@param reverse boolean?
+---@param onAnimationDone fun()?
 function BoardGrid:showPosition(board, move, reverse, onAnimationDone)
 	self.board = board
 	self.animateFromXY = nil
@@ -120,28 +159,38 @@ function BoardGrid:showPosition(board, move, reverse, onAnimationDone)
 	self.animateFromXY = nil
 end
 
+---@param row integer
+---@param col integer
+---@return boolean
 function BoardGrid:isLightSquare(row, col)
 	return (row + col) % 2 == 0
 end
 
 -- provider(square) returns the legal destination squares for the piece on
 -- square, e.g. provider("g1") -> {"f3", "h3"}; used for the move hints
+---@param provider fun(square: SquareName): SquareName[]
 function BoardGrid:setMoveHintProvider(provider)
 	self.moveHintProvider = provider
 end
 
 -- the board being shown (absolute board string), or nil while loading
+---@return BoardString?
 function BoardGrid:getBoard()
 	return self.board
 end
 
 -- piece at a screen row, column of the visible board
+---@param row integer
+---@param col integer
+---@return string
 function BoardGrid:getPieceAt(row, col)
 	local file, rank = self:screenToSquare(row, col)
 	return Board.pieceAt(self.board, file, rank)
 end
 
 -- returns the previously and currently clicked square names, e.g. "e2", "e4"
+---@return SquareName from "" when nothing was clicked before
+---@return SquareName to
 function BoardGrid:clickCell()
 	printDebug("BoardGrid: clickCell()", DEBUG)
 	local _, r, c = self.gridview:getSelection()
@@ -158,6 +207,8 @@ function BoardGrid:clickCell()
 	return self.clicked[1][3], self.clicked[2][3]
 end
 
+---@param button integer a playdate.kButton* constant
+---@param callbackToRepeat fun()
 function BoardGrid:startButtonTimer(button, callbackToRepeat)
 	if self.buttonTimer then
 		self.buttonTimer:remove()
@@ -231,6 +282,14 @@ function BoardGrid:setupInputHandler()
 	playdate.inputHandlers.push(self.boardGridInputHandler)
 end
 
+---@param section integer
+---@param row integer
+---@param column integer
+---@param selected boolean
+---@param x integer
+---@param y integer
+---@param width integer
+---@param height integer
 function BoardGrid:drawCell(section, row, column, selected, x, y, width, height)
 
 	-- add background to selected cell
@@ -250,6 +309,7 @@ function BoardGrid:drawCell(section, row, column, selected, x, y, width, height)
 	end
 end
 
+---@param isUserWhite boolean
 function BoardGrid:changeColor(isUserWhite)
 	self.isUserWhite = isUserWhite
 	self:clearRankAndFiles()
@@ -277,6 +337,10 @@ function BoardGrid:drawBoardGrid()
 	self.gridview:drawInRect(self.borderOffset+self.borderXThickness, 0, self.boardWidth, self.boardWidth)
 end
 
+---@param row integer
+---@param column integer
+---@param x integer
+---@param y integer
 function BoardGrid:drawClickedCell(row, column, x, y)
 	if self:isLightSquare(row, column) then
 		self.clickedSquareSprite:setColor(gfx.kColorBlack)
@@ -288,6 +352,10 @@ function BoardGrid:drawClickedCell(row, column, x, y)
 	self.clickedSquareSprite:moveTo(x,y)
 end
 
+---@param row integer
+---@param column integer
+---@param x integer
+---@param y integer
 function BoardGrid:drawHighlightedCell(row, column, x, y)
 	if self:isLightSquare(row, column) then
 		self.selectedSquareSprite:setColor(gfx.kColorBlack)
@@ -305,6 +373,8 @@ function BoardGrid:clearAvailableMoves()
 end
 
 -- highlight where the piece at a screen row, column can move
+---@param row integer
+---@param col integer
 function BoardGrid:drawAvailableMoves(row, col)
 	self:clearAvailableMoves()
 	if self.moveHintProvider == nil then
@@ -337,6 +407,10 @@ function BoardGrid:drawAvailableMoves(row, col)
 	end
 end
 
+---@param text string
+---@param x integer
+---@param y integer
+---@return _Sprite
 function BoardGrid:drawText(text, x, y)
 	local textSprite = gfx.sprite.spriteWithText(text, 20, 20, nil, nil, nil, nil, self.rankAndFileFont)
 	textSprite:moveTo(x, y)
@@ -413,6 +487,8 @@ function BoardGrid:drawBoardSquares()
 	end
 end
 
+---@param r integer
+---@param c integer
 function BoardGrid:drawPieceSprite(r, c)
 	local pieceChar = self:getPieceAt(r, c)
 
@@ -446,6 +522,10 @@ function BoardGrid:drawPieceSprite(r, c)
 	self.animationDoneCallback = nil
 end
 
+---@param r integer
+---@param c integer
+---@return integer x
+---@return integer y
 function BoardGrid:calculateXYfromRowCol(r,c)
 	return 18 + (c-1)*27, 4 + (r-1)*27
 end

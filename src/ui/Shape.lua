@@ -14,8 +14,26 @@ SHAPE_TYPE = {
     CIRCLE_FILLED = 3
 }
 
+---A filled or outlined rectangle or circle sprite.
+---@class Shape
+---@field z integer
+---@field shapeType integer a SHAPE_TYPE value
+---@field color integer a playdate.graphics.kColor* value
+---@field alpha number
+---@field dither integer a dither type
+---@field borderThickness integer
+
 class('Shape').extends(gfx.sprite)
 
+---@param x number
+---@param y number
+---@param z integer
+---@param width integer
+---@param height integer
+---@param shapeType integer a SHAPE_TYPE value
+---@param color integer?
+---@param alpha number?
+---@param dither integer?
 function Shape:init(x, y, z, width, height, shapeType, color, alpha, dither)
     Shape.super.init(self)
 
@@ -35,10 +53,13 @@ function Shape:init(x, y, z, width, height, shapeType, color, alpha, dither)
     self:add()
 end
 
+---@param color integer
 function Shape:setColor(color)
     self.color = color
 end
 
+---@param alpha number
+---@param dither integer
 function Shape:setDither(alpha, dither)
     self.alpha = alpha
     self.dither = dither

@@ -28,6 +28,8 @@ function ImageCache:init()
 	ImageCache.super.init(self)
 end
 
+---@param piece string a piece character
+---@return _Image?
 function ImageCache:getPieceImage(piece)
     local pieceImagePath = PIECE_IMG_PATHS[piece]
     if pieceImagePath ~= nil then

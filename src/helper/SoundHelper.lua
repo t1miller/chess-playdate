@@ -37,6 +37,7 @@ local function loadSounds()
     printDebug(samplePlayers, DEBUG)
 end
 
+---@param name string one of SOUND_NAMES
 local function playSound(name)
     if samplePlayers[name] then
         printDebug("SoundHelper: playing sound "..name, DEBUG)
@@ -51,6 +52,7 @@ function playGameStartSound()
 end
 
 -- play the sound for whatever the last action in the game did
+---@param chessGame ChessGame
 function playSoundForGame(chessGame)
     if chessGame:wasIllegalMoveIntoCheck() then
         playSound(SOUND_NAMES.USER_IN_CHECK)

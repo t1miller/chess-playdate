@@ -14,8 +14,36 @@ local DIALOG_STATE <const> = {
     NOT_SHOWING = "1"
 }
 
+---@class Dialog
+---@field state string
+---@field title string
+---@field description string
+---@field buttonText string
+---@field width integer
+---@field height integer
+---@field titleFont _Font
+---@field buttonFont _Font
+---@field descriptionFont _Font
+---@field titleAlignment integer
+---@field buttonAlignment integer
+---@field descriptionAlignment integer
+---@field titleX number
+---@field titleY number
+---@field descriptionX number
+---@field descriptionY number
+---@field buttonX number
+---@field buttonY number
+---@field dialogBoxInputHandler table
+
 class('Dialog').extends(gfx.sprite)
 
+---@param x integer
+---@param y integer
+---@param width integer?
+---@param height integer?
+---@param title string?
+---@param description string?
+---@param buttonText string?
 function Dialog:init(x, y, width, height, title, description, buttonText)
     Dialog.super.init(self)
 
@@ -49,6 +77,8 @@ function Dialog:init(x, y, width, height, title, description, buttonText)
     self:setZIndex(DIALOG_Z)
 end
 
+---@param aButtonCallback fun()?
+---@param bButtonCallback fun()?
 function Dialog:setButtonCallbacks(aButtonCallback, bButtonCallback)
     self.dialogBoxInputHandler = {
         AButtonDown = function ()
@@ -65,6 +95,8 @@ function Dialog:setButtonCallbacks(aButtonCallback, bButtonCallback)
 	}
 end
 
+---@param isUserWhite boolean
+---@param status GameStatus
 function Dialog:setTitleAndDescription(isUserWhite, status)
     if status == GAME_STATUS.COMPUTER_WON then
         self.title = "Checkmate!"
@@ -90,18 +122,30 @@ function Dialog:setTitleAndDescription(isUserWhite, status)
     end
 end
 
+---@param titleAlignment integer?
+---@param descriptionAlignment integer?
+---@param buttonAlignment integer?
 function Dialog:setAlignments(titleAlignment, descriptionAlignment, buttonAlignment)
     self.titleAlignment = titleAlignment or self.titleAlignment
     self.descriptionAlignment = descriptionAlignment or self.descriptionAlignment
     self.buttonAlignment = buttonAlignment or self.buttonAlignment
 end
 
+---@param titleFont _Font?
+---@param descriptionFont _Font?
+---@param buttonFont _Font?
 function Dialog:setFonts(titleFont, descriptionFont, buttonFont)
     self.titleFont = titleFont or self.titleFont
     self.descriptionFont = descriptionFont or self.descriptionFont
     self.buttonFont = buttonFont or self.buttonFont
 end
 
+---@param titleX number?
+---@param titleY number?
+---@param descriptionX number?
+---@param descriptionY number?
+---@param buttonX number?
+---@param buttonY number?
 function Dialog:setOffsets(titleX, titleY, descriptionX, descriptionY, buttonX, buttonY)
     self.titleX = titleX or self.titleX
     self.titleY = titleY or self.titleY
@@ -154,6 +198,7 @@ function Dialog:show()
     printDebug("Dialog: show() title="..self.title.." description="..self.description.." buttonText="..self.buttonText, DEBUG)
 end
 
+---@return boolean
 function Dialog:isShowing()
     return self.state == DIALOG_STATE.SHOWING
 end

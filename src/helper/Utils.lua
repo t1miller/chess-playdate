@@ -2,6 +2,9 @@ import "CoreLibs/frameTimer"
 
 local DEBUG <const> = false
 
+---@generic T
+---@param x T[]
+---@return T[]
 function reverseTable(x)
     local rev = {}
     for i=#x, 1, -1 do
@@ -10,6 +13,9 @@ function reverseTable(x)
     return rev
 end
 
+---@param inputstr string
+---@param sep string? defaults to whitespace
+---@return string[]
 function splitString (inputstr, sep)
     if sep == nil then
         sep = "%s"
@@ -21,6 +27,10 @@ function splitString (inputstr, sep)
     return t
 end
 
+---@param t1 any
+---@param t2 any
+---@param ignore_mt boolean?
+---@return boolean
 function deepcompare(t1,t2,ignore_mt)
     local ty1 = type(t1)
     local ty2 = type(t2)
@@ -44,6 +54,8 @@ function deepcompare(t1,t2,ignore_mt)
     return true
 end
 
+---@param msg any
+---@param debug boolean
 function printDebug(msg, debug)
     if debug then
         if type(msg) == "table" then
@@ -54,6 +66,11 @@ function printDebug(msg, debug)
     end
 end
 
+---@generic A, B
+---@param statement any
+---@param arg1 A
+---@param arg2 B
+---@return A|B
 function iif(statement, arg1, arg2)
     if statement then
         return arg1
@@ -62,6 +79,7 @@ function iif(statement, arg1, arg2)
     end
 end
 
+---@param delayMs number
 function sleep(delayMs)
     playdate.resetElapsedTime()
     while playdate.getElapsedTime()*100 < delayMs do end
@@ -71,6 +89,12 @@ local resetElapsedTime<const> = playdate.resetElapsedTime
 local getElapsedTime<const> = playdate.getElapsedTime
 local coroutineStatus<const> = coroutine.status
 local coroutineResume<const> = coroutine.resume
+---@param co thread resumed every interval ms until it finishes
+---@param estimatedTotalTime number seconds, for the progress percentage
+---@param interval integer ms
+---@param onProgressCallback fun(percent: number)?
+---@param onDoneCallback fun()?
+---@return _Timer
 function longRunningTask(co, estimatedTotalTime, interval, onProgressCallback, onDoneCallback)
 
     resetElapsedTime()

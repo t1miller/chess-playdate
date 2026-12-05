@@ -10,8 +10,25 @@ local gfx<const> = playdate.graphics
 local DEBUG <const> = false
 local MOVE_GRID_Z<const> = -150
 
+---The move list beside the board.
+---@class MoveGrid
+---@field x integer
+---@field y integer
+---@field height integer
+---@field width integer
+---@field emptyMove string
+---@field moveFont _Font
+---@field moveList string[][] rows shown, newest first: {{white, black}, ...}
+---@field moveListOffset integer how many rows the list is scrolled down
+---@field highlightRow integer? visible row of the highlighted move
+---@field highlightCol integer? 1 = white, 2 = black
+---@field gridview _GridView
+---@field gridviewSprite _Sprite
+
 class('MoveGrid').extends()
 
+---@param x integer
+---@param y integer
 function MoveGrid:init(x, y)
     MoveGrid.super.init(self)
     self.x = x
@@ -80,6 +97,13 @@ function MoveGrid:draw()
 	gfx.popContext()
 end
 
+---@param selected boolean
+---@param row integer
+---@param column integer
+---@param x integer
+---@param y integer
+---@param width integer
+---@param height integer
 function MoveGrid:drawMoveAndHighlight(selected, row, column, x, y, width, height)
     gfx.pushContext()
         -- draw highlighted rectangle
@@ -100,6 +124,11 @@ function MoveGrid:drawMoveAndHighlight(selected, row, column, x, y, width, heigh
     gfx.popContext()
 end
 
+---@param x integer
+---@param y integer
+---@param width integer
+---@param height integer
+---@param row integer
 function MoveGrid:drawVerticalDivider(x, y, width, height, row)
     gfx.pushContext()
         gfx.setLineWidth(2)
@@ -116,6 +145,8 @@ end
 -- Show the moves and highlight the one that led to the viewed position.
 -- rows: {{white, black}, ...} oldest first (GameHistory:getMoveRows())
 -- viewIndex: number of half-moves into the game being viewed (0 = start)
+---@param rows string[][] {{white, black}, ...} oldest first
+---@param viewIndex integer half-moves into the game (0 = start)
 function MoveGrid:show(rows, viewIndex)
     if #rows == 0 then
         self.moveList = { {self.emptyMove, self.emptyMove} }

@@ -5,8 +5,20 @@ import "CoreLibs/graphics"
 local gfx<const> = playdate.graphics
 local DEBUG <const> = false
 
+---A short message drawn over the game for a number of frames.
+---@class Toast
+---@field text string
+---@field progress number
+---@field font _Font
+---@field x integer
+---@field y integer
+---@field padding integer
+---@field frameTimer _FrameTimer?
+
 class('Toast').extends()
 
+---@param x integer?
+---@param y integer?
 function Toast:init(x, y)
     Toast.super.init(self)
 
@@ -19,10 +31,14 @@ function Toast:init(x, y)
     self.frameTimer = nil
 end
 
+---@param progress number percent
 function Toast:updateProgress(progress)
     self.progress = progress
 end
 
+---@param text string
+---@param duration integer frames
+---@param enableProgress boolean? append the progress percentage
 function Toast:show(text, duration, enableProgress)
     printDebug("Utils: showing toast message: "..text.." for "..duration.." frames", DEBUG)
 

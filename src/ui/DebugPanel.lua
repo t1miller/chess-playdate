@@ -16,9 +16,21 @@ local gfx <const> = playdate.graphics
 
 local PANEL_Z <const> = 2000
 
+---@class DebugPanel
+---@field getInfo fun(): string[]
+---@field getActions fun(): DebugAction[]
+---@field selected integer
+---@field message string?
+---@field font _Font
+---@field lineHeight integer
+---@field showing boolean?
+---@field inputHandler table
+
 class('DebugPanel').extends(gfx.sprite)
 
 -- getInfo() -> list of strings; getActions() -> list of {label, run}
+---@param getInfo fun(): string[]
+---@param getActions fun(): DebugAction[]
 function DebugPanel:init(getInfo, getActions)
     DebugPanel.super.init(self)
     self.getInfo = getInfo
@@ -40,6 +52,7 @@ function DebugPanel:init(getInfo, getActions)
     }
 end
 
+---@return boolean
 function DebugPanel:isShowing()
     return self.showing == true
 end
@@ -64,6 +77,7 @@ function DebugPanel:toggle()
     if self.showing then self:hide() else self:show() end
 end
 
+---@param delta integer
 function DebugPanel:moveSelection(delta)
     local count = #self.getActions()
     self.selected = (self.selected - 1 + delta) % count + 1

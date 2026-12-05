@@ -11,8 +11,20 @@ local Animator <const> = gfx.animator
 
 local DEBUG <const> = false
 
+---A chess piece sprite that can slide from one square to another.
+---@class Piece
+---@field pieceChar string
+---@field imageCache ImageCache
+---@field animator _Animator?
+---@field animationDoneCallback fun()?
+---@field animationDoneCount integer
+
 class('Piece').extends(gfx.sprite)
 
+---@param x integer?
+---@param y integer?
+---@param z integer?
+---@param pieceChar string
 function Piece:init(x, y, z, pieceChar)
     Piece.super.init(self)
 
@@ -52,6 +64,11 @@ function Piece:update()
 
 end
 
+---@param fromX number
+---@param fromY number
+---@param toX number
+---@param toY number
+---@param animationDoneCallback fun()?
 function Piece:animate(fromX, fromY, toX, toY, animationDoneCallback)
     local line = geo.lineSegment.new(fromX, fromY, toX, toY)
     self.animator = Animator.new(200, line, playdate.easingFunctions.linear, 0)

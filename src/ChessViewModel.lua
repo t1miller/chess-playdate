@@ -34,6 +34,31 @@ local GAME_DIFFICULTY = {
 -- the user's piece slides for 200 ms; the computer starts after it lands
 local USER_MOVE_LANDS_MS <const> = 300
 
+---A debug panel action: run() returns a short message (or nil).
+---@class DebugAction
+---@field label string
+---@field run fun(): string?
+
+---Connects the game (ChessGame, GameHistory) to the screen and input.
+---@class ChessViewModel
+---@field settings Settings
+---@field difficulty string a key of GAME_DIFFICULTY, e.g. "level 4"
+---@field isUserWhite boolean
+---@field boardGrid BoardGrid
+---@field capturedPieces CapturedPieces
+---@field moveGrid MoveGrid
+---@field progressBar ProgressBar
+---@field toast Toast
+---@field gameSave GameSave
+---@field history GameHistory
+---@field chessGame ChessGame
+---@field debugPanel DebugPanel
+---@field gameNumber integer bumped by every new game
+---@field computerStartPending boolean the computer's turn is about to start
+---@field turnWatchdog _Timer
+---@field isGameReady boolean
+---@field difficultyMenuItem _MenuItem?
+
 class('ChessViewModel').extends()
 
 function ChessViewModel:init()
@@ -100,6 +125,7 @@ function ChessViewModel:init()
 end
 
 -- live state for the debug panel
+---@return string[]
 function ChessViewModel:debugInfo()
     local game = self.chessGame
     local level = GAME_DIFFICULTY[self.difficulty]
@@ -134,6 +160,8 @@ function ChessViewModel:debugInfo()
 end
 
 -- start from a position (debug panel); the computer moves if it's its turn
+---@param fen string
+---@return string message
 function ChessViewModel:loadPosition(fen)
     if self.chessGame:isComputerThinking() then
         return "wait for the computer"
@@ -150,6 +178,7 @@ function ChessViewModel:loadPosition(fen)
 end
 
 -- actions for the debug panel: {label, run}; run returns a short message
+---@return DebugAction[]
 function ChessViewModel:debugActions()
     -- positions from the user's side: white pieces if the user plays white
     local function position(whiteFen, blackFen)
@@ -182,6 +211,8 @@ function ChessViewModel:changeColor()
     self.capturedPieces:changeColor(self.isUserWhite)
 end
 
+---@param isUserWhite boolean
+---@param gameJustLaunched boolean
 function ChessViewModel:newGame(isUserWhite, gameJustLaunched)
     -- false until the engine is initialized and any saved game is restored
     self.isGameReady = false
@@ -239,6 +270,9 @@ end
 -- Redraw the board, move list and captured pieces for the position the
 -- history is showing. With animateMove, the moved piece slides along it
 -- (backwards if reverse) and onAnimationDone runs when it lands.
+---@param animateMove Move?
+---@param reverse boolean?
+---@param onAnimationDone fun()?
 function ChessViewModel:refreshViews(animateMove, reverse, onAnimationDone)
     local board = self.history:getViewedBoard()
     self.boardGrid:showPosition(board, animateMove, reverse, onAnimationDone)
@@ -247,9 +281,11 @@ function ChessViewModel:refreshViews(animateMove, reverse, onAnimationDone)
 end
 
 -- record a move the engine just played and show it
+---@param move Move?
+---@param onAnimationDone fun()?
 function ChessViewModel:addMoveToHistory(move, onAnimationDone)
     local board = self.chessGame:getBoard()
-    if board == self.history:getLatestBoard() then
+    if move == nil or board == self.history:getLatestBoard() then
         -- no move was played (e.g. the computer has no reply after mate)
         if onAnimationDone then onAnimationDone() end
         return
@@ -282,6 +318,7 @@ function ChessViewModel:getComputersMove()
     )
 end
 
+---@return boolean moved
 function ChessViewModel:getUsersMove()
     local from, to = self.boardGrid:clickCell()
     local result = self.chessGame:moveUser(from, to)
@@ -342,6 +379,7 @@ function ChessViewModel:undoMove()
 end
 
 -- returns false if the save can't be loaded (e.g. from an older version)
+---@return boolean loaded
 function ChessViewModel:loadPrevGame()
     if not self.chessGame:initFromSavedTable(self.gameSave:get(GAME_SAVE_KEYS.ChessGame)) then
         DebugLog.add("saved game can't be loaded (older version?)")
@@ -391,6 +429,7 @@ function ChessViewModel:cranked()
 end
 
 -- show the next (1) or previous (-1) position, animating the move between them
+---@param delta integer 1 or -1
 function ChessViewModel:stepHistory(delta)
     local before = self.history:getViewIndex()
     if not self.history:step(delta) then
@@ -481,6 +520,7 @@ function ChessViewModel:setupMenu()
     end)
 end
 
+---@param status GameStatus
 function ChessViewModel:showEndGameDialog(status)
     local endGameDialog = Dialog(200, 120, nil, nil, nil, nil, "Ⓐ New Game\nⒷ Dismiss")
     endGameDialog:setButtonCallbacks(

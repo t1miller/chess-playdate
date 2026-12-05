@@ -8,8 +8,20 @@ local gfx <const> = playdate.graphics
 local DEBUG <const> = false
 local TEXT_Z <const> = 105
 
+---@class ProgressBar
+---@field x integer
+---@field y integer
+---@field percent number
+---@field font _Font
+---@field textSpritePercent _Sprite
+---@field textSpriteLoading _Sprite
+---@field backgroundSprite _Sprite
+---@field borderSprite _Sprite
+
 class('ProgressBar').extends()
 
+---@param x integer
+---@param y integer
 function ProgressBar:init(x, y)
     ProgressBar.super.init(self)
 
@@ -71,6 +83,7 @@ function ProgressBar:show()
     printDebug("ProgressBar: show()", DEBUG)
 end
 
+---@param percent number
 function ProgressBar:updateProgress(percent)
     self.percent = iif(percent <= 100, percent, 100)
     local percentString = string.format("%.0f", self.percent).."%"

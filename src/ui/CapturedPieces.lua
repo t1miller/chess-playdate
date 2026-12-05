@@ -12,8 +12,25 @@ local BLACK_PIECES =   {["p"] = 0,["n"] = 0,["b"] = 0,["r"] = 0,["q"] = 0,}
 local WHITE_PIECES =   {["P"] = 0,["N"] = 0,["B"] = 0,["R"] = 0,["Q"] = 0,}
 local PIECE_VALUES =   {["p"] = 1,["P"] = 1,["n"] = 3,["N"] = 3,["b"] = 3,["B"] = 3,["r"] = 5,["R"] = 5,["q"] = 9,["Q"] = 9,}
 
+---The captured pieces and material scores beside the board.
+---@class CapturedPieces
+---@field isUserWhite boolean
+---@field x integer
+---@field y integer
+---@field z integer
+---@field font _Font
+---@field pieceSprites table<string, Piece[]> by piece character
+---@field missingPieces PieceCounts
+---@field textSpriteBlack _Sprite?
+---@field textSpriteWhite _Sprite?
+---@field prevBlackScore integer
+---@field prevWhiteScore integer
+
 class('CapturedPieces').extends()
 
+---@param isUserWhite boolean
+---@param x integer
+---@param y integer
 function CapturedPieces:init(isUserWhite,x, y)
 	CapturedPieces.super.init(self)
 	self.isUserWhite = isUserWhite
@@ -48,10 +65,12 @@ function CapturedPieces:clear()
 	self:drawScores()
 end
 
+---@param isUserWhite boolean
 function CapturedPieces:changeColor(isUserWhite)
 	self.isUserWhite = isUserWhite
 end
 
+---@param missingPieces PieceCounts
 function CapturedPieces:addPieces(missingPieces)
 	printDebug("CapturedPieces: addPieces()", DEBUG)
 	if deepcompare(self.missingPieces, missingPieces, false) == false then
@@ -196,6 +215,8 @@ end
 
 -- add up the the score of the pieces you took
 -- and subtract the score of what your opponent took
+---@return integer whitesScore
+---@return integer blacksScore
 function CapturedPieces:calculateScores()
 	local whitesScore = 0
 	local blacksScore = 0
