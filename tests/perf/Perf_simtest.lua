@@ -68,6 +68,21 @@ SimTest.add("perf: one button press", function()
         vm:refreshViews()
     end)
 
+    -- what making a move costs, piece by piece
+    measure("rules: play + undo", 5, function() game.game:play("a2a3") game.game:undo() end)
+    measure("ChessGame:refreshStatus", 5, function() game:refreshStatus() end)
+    measure("move list redraw", 5, function()
+        vm.moveGrid:show(vm.history:getMoveRows(), vm.history:getViewIndex())
+    end)
+    measure("captured pieces", 5, function()
+        vm.capturedPieces:addPieces(Board.missingPieces(vm.history:getViewedBoard()))
+    end)
+    measure("board showPosition (no changes)", 5, function()
+        vm.boardGrid:showPosition(vm.history:getViewedBoard())
+    end)
+    measure("sound", 5, function() playSoundForGame(game) end)
+    measure("debug log line", 5, function() DebugLog.add("perf %d", 1) end)
+
     -- whole frames: an idle frame, and frames while a piece slides
     measure("idle frame (sprite update)", 20, function() GameLoop.frame() end)
     vm.boardGrid:setCursorSquare("a2")

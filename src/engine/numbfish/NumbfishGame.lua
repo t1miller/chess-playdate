@@ -281,7 +281,31 @@ local function findMove(pos, uci)
     return nil
 end
 
+-- Is the move (any promotion letter) in the position's legal moves? nil
+-- if they haven't been worked out (and there's no fast source to do it
+-- quickly): then the caller checks the slow way.
+---@param self NumbfishGame
+---@param uci Uci
+---@return boolean?
+local function isKnownLegal(self, uci)
+    local s = self.states[#self.states]
+    if s.legal == nil and NF.fastLegalMoves == nil then
+        return nil
+    end
+    local fromTo = sub(uci, 1, 4)
+    for _, legal in ipairs(currentLegalMoves(self)) do
+        if sub(legal, 1, 4) == fromTo then
+            return true
+        end
+    end
+    return false
+end
+
 local function isInsufficientMaterial(board)
+    -- quick answer for most of a game: a pawn, rook or queen is enough
+    if board:find("[PRQprq]") then
+        return false
+    end
     local minors, bishopsOnLight, bishopsOnDark = 0, 0, 0
     for i = 0, 119 do
         local p = sub(board, i + 1, i + 1)
@@ -311,7 +335,15 @@ end
 ---@return string one of NF.STATUS
 function Game:status()
     local s = self.states[#self.states]
-    if not hasLegalMove(s.pos) then
+    -- with a fast source, the full list costs less than Lua's search for
+    -- one legal move, and the next turn needs it anyway
+    local noMoves
+    if s.legal or NF.fastLegalMoves then
+        noMoves = #currentLegalMoves(self) == 0
+    else
+        noMoves = not hasLegalMove(s.pos)
+    end
+    if noMoves then
         return inCheck(s.pos) and NF.STATUS.CHECKMATE or NF.STATUS.STALEMATE
     end
     if s.halfmoveClock >= 100 then
@@ -393,6 +425,10 @@ NF.MOVE_CHECK = {
 ---@param uci Uci
 ---@return string one of NF.MOVE_CHECK
 function Game:checkMove(uci)
+    if isKnownLegal(self, uci) then
+        return NF.MOVE_CHECK.LEGAL
+    end
+    -- illegal (or not known): find out why
     local pos = self:position()
     local m = findMove(pos, uci)
     if m == nil then
@@ -413,12 +449,19 @@ piece is the moving piece as an uppercase letter. ]]
 function Game:play(uci)
     local s = self.states[#self.states]
     local pos = s.pos
-    local m = findMove(pos, uci)
-    if m == nil then
+    local m, nextPos
+    local known = isKnownLegal(self, uci)
+    if known then
+        -- in the legal list: no need to look for a king left hanging
+        m = NF.uciToMove(pos, uci)
+        nextPos = pos:move(m)
+    elseif known == false then
         return nil
+    else
+        m = findMove(pos, uci)
+        nextPos = m and legalResult(pos, m)
     end
-    local nextPos = legalResult(pos, m)
-    if nextPos == nil then
+    if m == nil or nextPos == nil then
         return nil
     end
     local i, j = NF.moveFrom(m), NF.moveTo(m)
