@@ -110,9 +110,9 @@ function CapturedPieces:drawPieces()
 			numberOfPiecesDrawn += 1
 			self.z += 1
 			-- first row filled, draw second row
-			if numberOfPiecesDrawn == 8 then
+			if numberOfPiecesDrawn % 8 == 0 then
 				whiteYOffset += whiteYincrement
-				whiteYOffset = -3
+				whiteXOffset = 30
 			end
 		end
 	end
@@ -133,9 +133,9 @@ function CapturedPieces:drawPieces()
 			self.z += 1
 
 			-- first row filled, draw second row
-			if numberOfPiecesDrawn == 8 then
+			if numberOfPiecesDrawn % 8 == 0 then
 				blackYOffset += blackYincrement
-				blackXOffset = -3
+				blackXOffset = 30
 			end
 		end
 	end
@@ -154,7 +154,7 @@ function CapturedPieces:drawScores()
 		blackScoreYOffset = 220
 	end
 
-	if whiteScore ~= self.prevWhiteScore then
+	if whitesScore ~= self.prevWhiteScore then
 		local whitesScoreString = "+"..whitesScore
 
 		if self.textSpriteWhite ~= nil then
