@@ -45,7 +45,7 @@ SimTest.add("numbfish: search matches the Python original", function()
     end
     local ms = playdate.getCurrentTimeMilliseconds() - start
     SimTest.print(("numbfish: %d nodes in %d ms (Simulator speed, not device)"):format(totalNodes, ms))
-end)
+end, { simulatorOnly = true }) -- Lua numbfish is ~60x slower on the device
 
 local function perft(pos, depth)
     local total = 0
@@ -67,7 +67,7 @@ SimTest.add("numbfish: perft matches python-chess", function()
         end
         SimTest.waitFrames(1)
     end
-end)
+end, { simulatorOnly = true }) -- Lua numbfish is ~60x slower on the device
 
 SimTest.add("numbfish: random games follow python-chess", function()
     for g, plies in ipairs(SIM_FIXTURES.rules_reference.games) do
@@ -85,7 +85,7 @@ SimTest.add("numbfish: random games follow python-chess", function()
         end
         SimTest.waitFrames(1)
     end
-end)
+end, { simulatorOnly = true }) -- Lua numbfish is ~60x slower on the device
 
 SimTest.add("numbfish: opening book keys and moves with 32-bit numbers", function()
     local book = NF.Book.new(readFile(BOOK_PATH))
@@ -105,4 +105,4 @@ SimTest.add("numbfish: opening book keys and moves with 32-bit numbers", functio
         end
         SimTest.waitFrames(1)
     end
-end)
+end, { simulatorOnly = true }) -- Lua numbfish is ~60x slower on the device

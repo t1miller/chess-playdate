@@ -18,14 +18,15 @@ import 'game/Board'
 
 local DEBUG <const> = false
 -- {max thinking seconds, max search depth (half-moves), description}
--- TODO: tune on a real Playdate once its search speed is measured
+-- Measured on a Playdate: Ethereal reaches depth 6 in ~1 s and depth 9 in
+-- ~3 s of uninterrupted thinking (less while the screen keeps updating).
 local GAME_DIFFICULTY = {
     ["level 1"] = { 1, 1, "looks 1 move ahead" },
     ["level 2"] = { 1, 2, "looks 2 moves ahead" },
-    ["level 3"] = { 2, 4, "looks 4 moves ahead" },
-    ["level 4"] = { 2, 6, "looks 6 moves ahead" },
-    ["level 5"] = { 3, 10, "looks 10 moves ahead" },
-    ["level 6"] = { 5, 64, "looks as far as it can" },
+    ["level 3"] = { 2, 3, "looks 3 moves ahead" },
+    ["level 4"] = { 2, 5, "looks 5 moves ahead" },
+    ["level 5"] = { 4, 64, "looks about 8 moves ahead" },
+    ["level 6"] = { 8, 64, "looks about 10 moves ahead" },
 }
 
 class('ChessViewModel').extends()

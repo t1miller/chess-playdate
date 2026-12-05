@@ -4,7 +4,10 @@
 # (c/ethereal) searches identically: same best move and node count at a
 # fixed depth.
 #
-#   tests/tools/ethereal_reference.sh <ethereal-checkout-at-v12.75> > tests/fixtures/ethereal_reference.txt
+#   tests/tools/ethereal_reference.sh <ethereal-checkout-at-v12.75> [depth] > tests/fixtures/ethereal_reference.txt
+#
+# depth defaults to 9; tests/fixtures/ethereal_reference_d6.txt (depth 6) is
+# the quicker set used on a real Playdate.
 #
 # Each output line is "fen|depth|bestmove|nodes".
 set -eu
@@ -12,7 +15,7 @@ SRC="$1/src"
 BIN=$(mktemp -d)/ethereal
 clang -std=gnu11 -O2 -w -DNDEBUG -o "$BIN" "$SRC"/*.c "$SRC"/pyrrhic/tbprobe.c -lm -lpthread
 
-DEPTH=9
+DEPTH=${2:-9}
 while IFS= read -r fen; do
     [ -z "$fen" ] && continue
     out=$(printf 'uci\nucinewgame\nposition fen %s\ngo depth %d\n' "$fen" "$DEPTH" \

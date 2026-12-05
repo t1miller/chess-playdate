@@ -22,7 +22,11 @@ SimTest = {
     finished = false,
 }
 
-function SimTest.add(name, fn)
+-- options.simulatorOnly: skip on a real Playdate (e.g. too slow there)
+function SimTest.add(name, fn, options)
+    if options and options.simulatorOnly and not playdate.isSimulator then
+        return
+    end
     table.insert(SimTest.tests, { name = name, fn = fn })
 end
 
@@ -68,7 +72,7 @@ function SimTest.screenshot(name)
     end
 end
 
-local function writeResults(fatalError)
+local function writeResults(fatalError, status)
     local passed, failed = 0, 0
     for _, r in ipairs(SimTest.results) do
         if r.passed then passed += 1 else failed += 1 end
@@ -78,6 +82,7 @@ local function writeResults(fatalError)
         failed = failed,
         total = #SimTest.tests,
         fatalError = fatalError,
+        status = status or "finished",
         results = SimTest.results,
         log = SimTest.log,
     }, "results", true)
@@ -95,6 +100,8 @@ local function runAll()
             ms = now() - start,
         })
         SimTest.print((ok and "PASS " or "FAIL ") .. test.name .. ((not ok) and ("\n" .. tostring(err)) or ""))
+        -- on a device nothing else reports progress; a crash keeps this
+        writeResults(nil, "ran " .. #SimTest.results .. " of " .. #SimTest.tests)
     end
 end
 

@@ -15,6 +15,12 @@
 # (e.g. a scratch copy with a deliberate bug, to check a test catches it).
 # SIM_TEST_MAIN=<file> uses another entry point instead of tests/sim/main.lua
 # (e.g. tests/sim/match_main.lua for the long engine match).
+#
+# SIM_TEST_DEVICE=1 runs the tests on a connected, unlocked Playdate
+# instead: the build gets the device engine too, is copied to the device
+# and started with pdutil, and after SIM_TEST_DEVICE_WAIT seconds (default
+# 240) the results are read back. Tests marked simulatorOnly are skipped
+# there. Screenshots are Simulator only.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 REPO=$(pwd)
@@ -47,13 +53,17 @@ for f in tests/fixtures/*.lua; do
 done
 sed -i '' -e "s/^bundleID=.*/bundleID=$BUNDLE_ID/" -e "s/^name=.*/name=Chess Tests/" "$WORK/src/pdxinfo"
 
-# the C engine (c/) as a Simulator library, next to the Lua code
-if ! make -s simulator_bin > "$WORK/make.log" 2>&1; then
+# the C engine (c/) as a Simulator library (and for the device), next to
+# the Lua code
+TARGETS=simulator_bin
+[ -n "${SIM_TEST_DEVICE:-}" ] && TARGETS="simulator_bin device_bin"
+if ! make -s $TARGETS > "$WORK/make.log" 2>&1; then
     echo "C BUILD FAILED"
     grep -E "error" "$WORK/make.log" | head -20
     exit 1
 fi
 cp build/pdex.dylib "$WORK/src/"
+[ -n "${SIM_TEST_DEVICE:-}" ] && cp build/pdex.elf "$WORK/src/"
 
 # fixtures that aren't Lua (e.g. Ethereal's reference results) as Lua strings
 for f in tests/fixtures/*.txt; do
@@ -68,23 +78,58 @@ if ! "$PDC" "$WORK/src" "$WORK/ChessTests.pdx" > "$WORK/pdc.log" 2>&1; then
     exit 1
 fi
 
-# fresh data folder: no leftover saves, settings or results
-rm -rf "$DATA_DIR"
+finished() { grep -qE '"status" *: *"finished"' "$1" 2>/dev/null; }
 
-"$SIM" "$WORK/ChessTests.pdx" "$OUT_DIR" > "$WORK/sim.log" 2>&1 &
-SIM_PID=$!
+if [ -n "${SIM_TEST_DEVICE:-}" ]; then
+    PORT=$(ls /dev/cu.usbmodemPD* 2>/dev/null | head -1)
+    [ -n "$PORT" ] || { echo "NO PLAYDATE: connect and unlock it"; exit 1; }
+    PDUTIL="$SDK/bin/pdutil"
+    VOL=/Volumes/PLAYDATE
+    mount_device() {
+        "$PDUTIL" "$PORT" datadisk > /dev/null 2>&1
+        for _ in $(seq 1 60); do [ -d "$VOL/Data" ] && return 0; sleep 0.5; done
+        echo "the Playdate's disk didn't mount"; return 1
+    }
+    mount_device || exit 1
+    rm -rf "$VOL/Games/ChessTests.pdx" "$VOL/Data/$BUNDLE_ID"
+    cp -R "$WORK/ChessTests.pdx" "$VOL/Games/ChessTests.pdx" && sync
+    diskutil eject "$VOL" > /dev/null
+    for _ in $(seq 1 60); do [ -e "$PORT" ] && [ ! -d "$VOL" ] && break; sleep 0.5; done
+    sleep 2
+    "$PDUTIL" "$PORT" run /Games/ChessTests.pdx > /dev/null 2>&1
+    WAIT=${SIM_TEST_DEVICE_WAIT:-240}
+    echo "running on the Playdate; reading results in ${WAIT}s"
+    sleep "$WAIT"
+    mount_device || exit 1
+    DATA_DIR="$WORK/device-data"
+    mkdir -p "$DATA_DIR"
+    cp "$VOL/Data/$BUNDLE_ID/results.json" "$DATA_DIR/" 2>/dev/null
+    tail -4 "$VOL/errorlog.txt" > "$DATA_DIR/errorlog-tail.txt" 2>/dev/null
+    diskutil eject "$VOL" > /dev/null
+    elapsed=0
+    if ! finished "$DATA_DIR/results.json"; then
+        echo "NOT FINISHED after ${WAIT}s (status: $(grep -oE '"status" *: *"[^"]*"' "$DATA_DIR/results.json" 2>/dev/null))"
+        echo "end of the Playdate's error log:"; cat "$DATA_DIR/errorlog-tail.txt"
+    fi
+else
+    # fresh data folder: no leftover saves, settings or results
+    rm -rf "$DATA_DIR"
 
-elapsed=0
-while kill -0 $SIM_PID 2>/dev/null && [ ! -f "$DATA_DIR/results.json" ] && [ $elapsed -lt $((TIMEOUT_SECONDS * 2)) ]; do
-    sleep 0.5
-    elapsed=$((elapsed + 1))
-done
-# give the Simulator a moment to quit by itself, then make sure it's gone
-for _ in 1 2 3 4 5 6; do
-    kill -0 $SIM_PID 2>/dev/null || break
-    sleep 0.5
-done
-kill $SIM_PID 2>/dev/null
+    "$SIM" "$WORK/ChessTests.pdx" "$OUT_DIR" > "$WORK/sim.log" 2>&1 &
+    SIM_PID=$!
+
+    elapsed=0
+    while kill -0 $SIM_PID 2>/dev/null && ! finished "$DATA_DIR/results.json" && [ $elapsed -lt $((TIMEOUT_SECONDS * 2)) ]; do
+        sleep 0.5
+        elapsed=$((elapsed + 1))
+    done
+    # give the Simulator a moment to quit by itself, then make sure it's gone
+    for _ in 1 2 3 4 5 6; do
+        kill -0 $SIM_PID 2>/dev/null || break
+        sleep 0.5
+    done
+    kill $SIM_PID 2>/dev/null
+fi
 
 if [ ! -f "$DATA_DIR/results.json" ]; then
     if [ $elapsed -ge $((TIMEOUT_SECONDS * 2)) ]; then

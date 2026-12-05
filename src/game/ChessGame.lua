@@ -29,8 +29,11 @@ local now <const> = playdate.getCurrentTimeMilliseconds
 local BOOK_PATH <const> = "engine/numbfish/books/Perfect2021.bin"
 -- Ethereal's transposition table size
 local HASH_MEGABYTES <const> = 2
--- how long the engine thinks per frame before the game draws again
-local THINK_SLICE_MS <const> = 20
+-- How long the engine thinks per frame before the game draws again. On the
+-- device each frame also spends ~35 ms on the game itself, so 60 ms gives
+-- the engine about 2/3 of the time while the "Thinking..." screen still
+-- updates several times a second (measured: 20 ms gave it only ~37%).
+local THINK_SLICE_MS <const> = 60
 
 local SAVE_VERSION <const> = 2
 
