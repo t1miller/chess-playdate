@@ -52,6 +52,11 @@ local function aboutBlocks()
             .. "same however busy the Playdate is. The strongest can take 10 seconds "
             .. "or more a move. In timed games the computer thinks for less when "
             .. "its clock runs low, and plays a little weaker." },
+        { kind = "heading", text = "Learning mode" },
+        { kind = "text", text = "Turn it on in new game > Learning mode. While the computer thinks, "
+            .. "dashed frames on the board show the move it's leaning towards; after "
+            .. "it moves, a note under the move list says how far it looked and what "
+            .. "it thinks of the position (in pawns: +1.0 is about a pawn ahead)." },
         { kind = "heading", text = "Credits" },
         { kind = "text", text = "Ethereal by Andrew Grant. Rules and opening book from numbfish "
             .. "(Dimitrios Danopoulos), built on Sunfish (Thomas Ahle). Pieces and "

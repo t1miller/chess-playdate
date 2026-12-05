@@ -5,6 +5,7 @@ SettingKeys = {
 	isUserWhite = "isUserWhite",
 	twoPlayer = "twoPlayer",
 	timeControl = "timeControl",
+	learningMode = "learningMode",
 }
 
 local store = playdate.datastore

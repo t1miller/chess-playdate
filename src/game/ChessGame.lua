@@ -38,6 +38,13 @@ local HASH_MEGABYTES <const> = 2
 -- the engine about 2/3 of the time while the "Thinking..." screen still
 -- updates several times a second (measured: 20 ms gave it only ~37%).
 local THINK_SLICE_MS <const> = 60
+-- levels with a pace (and book moves) take at least this long to answer,
+-- picked at random each move, so they don't reply instantly
+local PACE_MIN_MS <const> = 500
+local PACE_MAX_MS <const> = 1500
+-- Ethereal's mate score: mate in n half-moves scores MATE - n
+local MATE_SCORE <const> = 32128
+local MATE_IN_MAX <const> = MATE_SCORE - 128
 
 local SAVE_VERSION <const> = 2
 
@@ -124,6 +131,13 @@ end
 ---@field promoted boolean
 ---@field check boolean
 
+---The engine's search in progress (ethereal.searchProgress).
+---@class LiveSearch
+---@field move Uci? the best move so far (nil before the first iteration)
+---@field depth integer
+---@field score integer centipawns, for the side searching
+---@field nodes integer
+
 ---How the computer found its last move (shown in the debug panel).
 ---@class LastSearch
 ---@field source string "book", "engine", or a fallback description
@@ -148,6 +162,11 @@ end
 ---@field thinkSeconds number the level's thinking time cap
 ---@field maxDepth integer the level's depth limit
 ---@field maxNodes integer the level's limit on positions searched (0: none)
+---@field pace boolean the level answers no faster than PACE_MIN_MS..PACE_MAX_MS
+---@field liveSearch LiveSearch? the engine's search in progress, between slices
+---@field searchDone boolean the computer has its move and is only pacing
+---@field paceMs integer? this move's minimum time, when paced
+---@field progress number how far along the computer's thinking is, 0..1
 ---@field isUserWhite boolean?
 ---@field twoPlayer boolean pass and play: both sides are people, no computer
 ---@field remote boolean online: the other side is a person on another Playdate
@@ -178,6 +197,11 @@ function ChessGame:init()
     self.thinkSeconds = 2
     self.maxDepth = 4
     self.maxNodes = 0
+    self.pace = false
+    self.liveSearch = nil
+    self.searchDone = false
+    self.paceMs = nil
+    self.progress = 0
     self.twoPlayer = false
     self.remote = false
     self.remotePaused = false
@@ -302,10 +326,17 @@ function ChessGame:engineSearch(timeLimitMs, depth, nodes)
         return nil, { source = "fallback (search didn't start)" }
     end
     local slices = 0
+    self.liveSearch = nil
     while true do
         local move, d, score, nodes, ms = ethereal.stepSearch(THINK_SLICE_MS)
         slices += 1
-        if move ~= false then
+        if move == false then
+            local best, depth, liveScore, liveNodes = ethereal.searchProgress()
+            if best ~= nil then
+                self.liveSearch = { move = best ~= "" and best or nil, depth = depth, score = liveScore, nodes = liveNodes }
+            end
+        else
+            self.liveSearch = nil
             if move == nil then
                 DebugLog.add("ERROR engine returned no move")
             end
@@ -346,6 +377,90 @@ function ChessGame:computerThinkSeconds()
     return seconds
 end
 
+-- Levels with a pace, and book moves, wait until this move's minimum time
+-- (paceMs) has passed since thinking started (in the thinking coroutine).
+-- In timed games the wait is at most half the move's time.
+function ChessGame:waitForPace()
+    local s = self.lastSearch
+    if not (self.pace or (s ~= nil and s.source == "book")) or self.paceMs == nil then
+        self.paceMs = nil
+        return
+    end
+    self.paceMs = math.min(self.paceMs, math.floor(self:computerThinkSeconds() * 500))
+    while now() - (self.thinkingSince or 0) < self.paceMs do
+        coroutine.yield()
+    end
+end
+
+-- How far along the computer's thinking is, 0..1 (0 when it isn't). A
+-- search limited by positions counts them, one limited by depth counts
+-- completed depths, and the time limit counts too; a paced move fills up
+-- over its minimum time. Never goes backwards during one move.
+---@return number
+function ChessGame:thinkingProgress()
+    if not self.computerThinking then return 0 end
+    local elapsed = now() - (self.thinkingSince or now())
+    local search = 0
+    local live = self.liveSearch
+    if self.searchDone then
+        search = 1
+    elseif live ~= nil then
+        if self.maxNodes > 0 then
+            search = live.nodes / self.maxNodes
+        elseif self.maxDepth < 64 then
+            search = live.depth / self.maxDepth
+        end
+    end
+    search = math.max(search, elapsed / (self:computerThinkSeconds() * 1000))
+    local f = search
+    local paced = self.pace or (self.lastSearch ~= nil and self.lastSearch.source == "book" and self.searchDone)
+    if paced and self.paceMs then
+        f = math.min(search, elapsed / self.paceMs)
+    end
+    self.progress = math.max(self.progress, math.min(1, f))
+    return self.progress
+end
+
+-- The move the computer is leaning towards right now (the best move of its
+-- deepest finished search so far), or nil.
+---@return Uci?
+function ChessGame:consideredMove()
+    if not self.computerThinking or self.searchDone then return nil end
+    return self.liveSearch and self.liveSearch.move
+end
+
+-- A short note on how the computer chose its last move, for learning mode:
+-- "Book move", "Saw 6 moves ahead", plus what it thinks of the position
+-- ("Sees mate in 2", "It's up 1.5 pawns"), one per line. nil if it hasn't
+-- moved.
+---@return string?
+function ChessGame:computerMoveNote()
+    local s = self.lastSearch
+    if s == nil then return nil end
+    if s.source == "book" then
+        return "Book move:\na known opening"
+    end
+    local depth, score = s.depth, s.score
+    if s.source ~= "engine" or depth == nil or score == nil then return nil end
+    local how = ("Saw %d move%s ahead"):format(depth, depth == 1 and "" or "s")
+    local view
+    if math.abs(score) >= MATE_IN_MAX then
+        local moves = (MATE_SCORE - math.abs(score) + 1) // 2
+        if score > 0 then
+            view = ("Sees mate in %d"):format(moves)
+        else
+            view = ("Fears mate in %d"):format(moves)
+        end
+    elseif score >= 50 then
+        view = ("It's up %.1f pawns"):format(score / 100)
+    elseif score <= -50 then
+        view = ("It's down %.1f pawns"):format(-score / 100)
+    else
+        view = "It's about even"
+    end
+    return how .. "\n" .. view
+end
+
 -- Stop the computer's thinking (or a hint) without playing a move, e.g.
 -- when its time runs out. Its onDone callback isn't called.
 function ChessGame:stopThinking()
@@ -361,6 +476,7 @@ function ChessGame:stopThinking()
     ethereal.cancelSearch()
     self.computerThinking = false
     self.hintThinking = false
+    self.liveSearch = nil
     DebugLog.add("thinking stopped")
 end
 
@@ -437,9 +553,15 @@ function ChessGame:moveComputer(onProgressCallback, onDoneCallback)
     else
         self.computerThinking = true
         self.thinkingSince = playdate.getCurrentTimeMilliseconds()
+        self.liveSearch = nil
+        self.searchDone = false
+        self.progress = 0
+        self.paceMs = math.random(PACE_MIN_MS, PACE_MAX_MS)
         DebugLog.add("computer thinking (limit %ss, depth %d, %d nodes)", tostring(self:computerThinkSeconds()), self.maxDepth, self.maxNodes)
         thinking = coroutine.create(function()
             local uci = self:chooseComputerMove()
+            self.searchDone = true
+            self:waitForPace()
             local s = self.lastSearch or {}
             DebugLog.add("computer plays %s (%s%s)", tostring(uci), s.source or "?",
                 s.depth and (", depth %d, %d nodes, %d ms"):format(s.depth, s.nodes, s.ms) or "")
@@ -631,11 +753,12 @@ end
 
 -- how hard the computer plays (see game/Levels.lua); only depth, nodes and
 -- seconds are used
----@param level { depth: integer, nodes: integer?, seconds: number }
+---@param level { depth: integer, nodes: integer?, seconds: number, pace: boolean? }
 function ChessGame:setDifficulty(level)
     self.thinkSeconds = level.seconds
     self.maxDepth = level.depth
     self.maxNodes = level.nodes or 0
+    self.pace = level.pace == true
     printDebug(("ChessGame: difficulty set: %s seconds, depth %d, %d nodes"):format(
         tostring(self.thinkSeconds), self.maxDepth, self.maxNodes), DEBUG)
 end

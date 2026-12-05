@@ -49,6 +49,16 @@ function ethereal.startSearch(fen, moves, timeLimitMs, depthLimit, nodeLimit) en
 ---@return integer? elapsedMs
 function ethereal.stepSearch(sliceMs) end
 
+---How the search in progress is going: the best move of its deepest
+---completed iteration so far ("" before the first), that depth and score,
+---positions searched and time so far; nil if no search is running.
+---@return string? move
+---@return integer depth
+---@return integer score
+---@return integer nodes
+---@return integer elapsedMs
+function ethereal.searchProgress() end
+
 ---Stop the search in progress (its result is discarded).
 function ethereal.cancelSearch() end
 

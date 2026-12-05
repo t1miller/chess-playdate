@@ -11,6 +11,9 @@
 //   ethereal.stepSearch(sliceMs)
 //       -> false while still thinking (call again next frame)
 //       -> move, depth, score, nodes, elapsedMs when done; nil if it failed
+//   ethereal.searchProgress()
+//       -> move so far ("" before the first iteration), depth, score, nodes,
+//          elapsedMs of the search in progress; nil if none
 //   ethereal.cancelSearch()
 //
 // bestMove and startSearch take an optional 5th argument, nodeLimit: stop
@@ -103,6 +106,12 @@ static int lua_stepSearch(lua_State *L) {
         return 1;
     }
     return pushResult(status, &r);
+}
+
+static int lua_searchProgress(lua_State *L) {
+    (void) L;
+    EtherealResult r;
+    return pushResult(ethereal_search_progress(&r), &r);
 }
 
 static int lua_cancelSearch(lua_State *L) {
@@ -212,6 +221,7 @@ int eventHandler(PlaydateAPI *playdate, PDSystemEvent event, uint32_t arg) {
             { lua_startSearch, "ethereal.startSearch" },
             { lua_stepSearch, "ethereal.stepSearch" },
             { lua_cancelSearch, "ethereal.cancelSearch" },
+            { lua_searchProgress, "ethereal.searchProgress" },
             { lua_perft, "ethereal.perft" },
             { lua_legalMoves, "ethereal.legalMoves" },
             { lua_benchStack, "ethereal.benchStack" },

@@ -98,6 +98,11 @@ Needs the Playdate SDK and the ARM toolchain (`arm-none-eabi-gcc`) for device bu
 
 The SDK's build rules expect the Lua sources in `Source/`, which is a symlink to `src/`.
 
+## Playing the Computer
+- While the computer thinks, the cell its move will go in shows three dots and a line along the bottom for how far along it is (positions searched out of the level's limit, depths done, or time).
+- Levels 1-3 and book moves take a moment (0.5-1.5 s, at random) instead of answering instantly.
+- **Learning mode** (Menu > new game > Learning mode) is for learning from the computer: while it thinks, dashed frames on the board show the move it's leaning towards, changing as it changes its mind; after it moves, a note under the move list says how far it looked and what it thinks of the position ("Saw 5 moves ahead / It's up 1.2 pawns", "Sees mate in 3", "Book move").
+
 ## Game Types
 Menu > new game > vs Computer or Two Players asks for the game type:
 

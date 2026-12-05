@@ -59,6 +59,7 @@ static struct {
     char *moves;          // owned copy of the move list
     int timeLimitMs, depthLimit;
     int status;           // 0 = found a move, -1 = failed
+    double startedAt;     // when the search started (getRealTime)
     int cancelled;
     EtherealResult result;
 } job;
@@ -144,6 +145,12 @@ static int prepareJob(const char *fen, const char *moves, int timeLimitMs, int d
     job.depthLimit = depthLimit;
     job.cancelled = 0;
     job.status = -1;
+    job.startedAt = getRealTime();
+    // until the new search sets them, progress must not show the last one's
+    if (threads != NULL) {
+        threads->info = NULL;
+        threads->nodes = 0;
+    }
     return 0;
 }
 
@@ -184,6 +191,22 @@ int ethereal_best_move(const char *fen, const char *moves, int timeLimitMs, int 
 int ethereal_search_start(const char *fen, const char *moves, int timeLimitMs, int depthLimit) {
     if (prepareJob(fen, moves, timeLimitMs, depthLimit) != 0) return -1;
     return engine_task_start(searchTask, NULL);
+}
+
+int ethereal_search_progress(EtherealResult *result) {
+    memset(result, 0, sizeof(*result));
+    if (!engine_task_active() || threads == NULL) return -1;
+    // the search's SearchInfo lives on the paused engine task's stack;
+    // info is NULL until getBestMove() has set the search up
+    SearchInfo *info = threads->info;
+    if (info != NULL && info->depth > 0) {
+        moveToString(info->bestMoves[info->depth], result->move, 0);
+        result->depth = info->depth;
+        result->score = info->values[info->depth];
+    }
+    result->nodes = threads->nodes;
+    result->elapsedMs = (int) (getRealTime() - job.startedAt);
+    return 0;
 }
 
 int ethereal_search_step(int slice, EtherealResult *result) {

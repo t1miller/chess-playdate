@@ -19,6 +19,7 @@
 ---@field depth integer most half-moves the search looks ahead (64: no limit)
 ---@field nodes integer most positions the search looks at (0: no limit)
 ---@field seconds number most time it may think (a cap; see above)
+---@field pace boolean? takes at least 0.5-1.5 s a move, so it doesn't answer instantly
 ---@field rating integer measured Elo (CCRL Blitz scale)
 ---@field margin integer half-width of the rating's 95% interval
 ---@field title string roughly who it plays like
@@ -28,11 +29,11 @@ Levels = {}
 
 ---@type Level[]
 Levels.LIST = {
-    { key = "level 1", depth = 1, nodes = 0, seconds = 2, rating = 470, margin = 130,
+    { key = "level 1", depth = 1, pace = true, nodes = 0, seconds = 2, rating = 470, margin = 130,
       title = "Beginner", search = "looks 1 move ahead" },
-    { key = "level 2", depth = 3, nodes = 0, seconds = 3, rating = 885, margin = 125,
+    { key = "level 2", depth = 3, pace = true, nodes = 0, seconds = 3, rating = 885, margin = 125,
       title = "Novice", search = "looks 3 moves ahead" },
-    { key = "level 3", depth = 5, nodes = 0, seconds = 4, rating = 1265, margin = 90,
+    { key = "level 3", depth = 5, pace = true, nodes = 0, seconds = 4, rating = 1265, margin = 90,
       title = "Casual player", search = "looks 5 moves ahead" },
     { key = "level 4", depth = 64, nodes = 1500, seconds = 5, rating = 1675, margin = 70,
       title = "Club player", search = "searches 1,500 positions a move" },

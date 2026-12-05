@@ -45,6 +45,12 @@ int ethereal_search_start(const char *fen, const char *moves, int timeLimitMs, i
 // failed (no legal moves, illegal move in the list) or there is no search.
 int ethereal_search_step(int sliceMs, EtherealResult *result);
 
+// How a search in progress is going, between ethereal_search_step() calls:
+// the best move and score of its deepest completed iteration so far (move
+// "" before the first one), positions searched and time so far. Returns -1
+// if no search is running.
+int ethereal_search_progress(EtherealResult *result);
+
 // Stop a search in progress (its result is discarded).
 void ethereal_search_cancel(void);
 

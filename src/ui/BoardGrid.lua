@@ -121,6 +121,21 @@ local RING_IMAGES <const> = markerImages(25, function(color)
 	gfx.drawCircleInRect(0, 0, 25, 25)
 end)
 
+-- learning mode: the move the computer is leaning towards, a dashed frame
+-- inside its from and to squares
+local CONSIDERED_IMAGES <const> = markerImages(SQUARE, function(color)
+	gfx.setColor(color)
+	local inset, len, gap = 2, 4, 3
+	local far = SQUARE - inset - 2
+	for d = inset, far - 1, len + gap do
+		local e = math.min(d + len, far)
+		gfx.fillRect(d, inset, e - d, 2)          -- top
+		gfx.fillRect(d, far, e - d, 2)            -- bottom
+		gfx.fillRect(inset, d, 2, e - d)          -- left
+		gfx.fillRect(far, d, 2, e - d + 2)        -- right
+	end
+end)
+
 ---@param images { light: _Image, dark: _Image }
 ---@param row integer
 ---@param col integer
@@ -164,6 +179,8 @@ end
 ---@field cursorSprite _Sprite
 ---@field selectedSprite _Sprite
 ---@field hintSprites _Sprite[]
+---@field consideredSprites _Sprite[] learning mode: the computer's current idea
+---@field consideredMove Uci? the move they show
 ---@field buttonTimer _Timer?
 ---@field boardGridInputHandler table
 
@@ -182,6 +199,8 @@ function BoardGrid:init(isUserWhite)
 	self.moveHintProvider = nil
 	self.cursorCandidateProvider = nil
 	self.hintSprites = {}
+	self.consideredSprites = {}
+	self.consideredMove = nil
 	self.buttonTimer = nil
 
 	self.labelFont = assert(gfx.font.new("fonts/Roobert-10-Bold"), "missing fonts/Roobert-10-Bold")
@@ -546,6 +565,27 @@ function BoardGrid:clearMoveHints()
 		sprite:remove()
 	end
 	self.hintSprites = {}
+end
+
+-- Learning mode: frame the from and to squares of the move the computer is
+-- leaning towards while it thinks (nil clears them).
+---@param uci Uci?
+function BoardGrid:showConsideredMove(uci)
+	if uci == self.consideredMove then return end
+	self.consideredMove = uci
+	for _, sprite in ipairs(self.consideredSprites) do
+		sprite:remove()
+	end
+	self.consideredSprites = {}
+	if uci == nil then return end
+	for _, square in ipairs({ uci:sub(1, 2), uci:sub(3, 4) }) do
+		local row, col = self:squareNameToScreen(square)
+		local x, y = squareXY(row, col)
+		local sprite = newSprite(markerFor(CONSIDERED_IMAGES, row, col), MOVE_HINT_Z)
+		sprite:moveTo(x, y)
+		sprite:add()
+		self.consideredSprites[#self.consideredSprites + 1] = sprite
+	end
 end
 
 -- mark where the piece on a square can move: a dot on an empty square, a

@@ -133,7 +133,26 @@ int main(void) {
     checks++;
     if (ethereal_search_start(mid, "", 0, 14) != 0) { failures++; printf("FAIL search_start\n"); }
     int steps = 0, status;
-    while ((status = ethereal_search_step(1, &stepped)) == 1) steps++;
+    EtherealResult progress;
+    checks++;
+    if (ethereal_search_progress(&progress) != 0 || progress.nodes != 0 || progress.move[0] != '\0') {
+        failures++; printf("FAIL progress before the first step: %d nodes, move '%s'\n", (int) progress.nodes, progress.move);
+    }
+    uint64_t lastNodes = 0;
+    int progressOk = 1, sawMove = 0;
+    while ((status = ethereal_search_step(1, &stepped)) == 1) {
+        steps++;
+        // between slices: the nodes so far only grow, and a best move
+        // appears once the first iteration is done
+        if (ethereal_search_progress(&progress) != 0 || progress.nodes < lastNodes) progressOk = 0;
+        lastNodes = progress.nodes;
+        if (progress.move[0] != '\0') sawMove = 1;
+        if (sawMove && progress.depth < 1) progressOk = 0;
+    }
+    checks++;
+    if (!progressOk || !sawMove) { failures++; printf("FAIL search progress (ok %d, saw a move %d)\n", progressOk, sawMove); }
+    checks++;
+    if (ethereal_search_progress(&progress) != -1) { failures++; printf("FAIL progress after the search\n"); }
     expectU64((uint64_t) status, 0, "stepped search finished");
     expectStr(stepped.move, blocking.move, "stepped vs blocking: move");
     expectU64(stepped.nodes, blocking.nodes, "stepped vs blocking: nodes");

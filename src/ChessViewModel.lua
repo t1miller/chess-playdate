@@ -2,7 +2,7 @@ import "CoreLibs/object"
 import "CoreLibs/crank"
 
 import 'ui/BoardGrid'
-import 'ui/ProgressBar'
+import 'ui/CoachNote'
 import 'ui/CapturedPieces'
 import 'ui/MoveGrid'
 import 'ui/Toast'
@@ -50,7 +50,8 @@ local USER_MOVE_LANDS_MS <const> = 300
 ---@field boardGrid BoardGrid
 ---@field capturedPieces CapturedPieces
 ---@field moveGrid MoveGrid
----@field progressBar ProgressBar
+---@field coachNote CoachNote learning mode: how the computer chose its last move
+---@field learningMode boolean show the computer's thinking and explain its moves
 ---@field toast Toast
 ---@field gameSave GameSave
 ---@field history GameHistory
@@ -90,6 +91,7 @@ function ChessViewModel:init()
         [SettingKeys.difficulty] = Levels.DEFAULT,
         [SettingKeys.isUserWhite] = true,
         [SettingKeys.timeControl] = "none",
+        [SettingKeys.learningMode] = false,
     })
     self.difficulty = self.settings:get(SettingKeys.difficulty)
     if Levels.get(self.difficulty) == nil then
@@ -99,6 +101,7 @@ function ChessViewModel:init()
     self.isUserWhite = self.settings:get(SettingKeys.isUserWhite) ~= false
     self.twoPlayer = self.settings:get(SettingKeys.twoPlayer) == true
     self.timeControlKey = self.settings:get(SettingKeys.timeControl) or "none"
+    self.learningMode = self.settings:get(SettingKeys.learningMode) == true
     if ChessClock.control(self.timeControlKey) == nil then
         self.timeControlKey = "none"
     end
@@ -110,10 +113,9 @@ function ChessViewModel:init()
     self.boardGrid = BoardGrid(self.isUserWhite)
     self.capturedPieces = CapturedPieces(self.isUserWhite, 255, 0)
     self.moveGrid = MoveGrid(255, 55)
-    self.progressBar = ProgressBar(260, 160)
+    self.coachNote = CoachNote(255)
     self.toast = Toast()
-    -- timed games: under the move list (where the progress bar would be,
-    -- so timed games don't show it: the running clock says who's thinking)
+    -- timed games: under the move list
     self.clockPanel = ClockPanel(255, 157, 145, 28)
     self.clock = nil
 
@@ -149,7 +151,13 @@ function ChessViewModel:init()
     self.gameNumber = 0
 
     self:setupOnline()
-    GameLoop.addUpdater(function() self:updateClock() end)
+    GameLoop.addUpdater(function()
+        self:updateClock()
+        -- thinking stopped without a move (time ran out, new game, ...)
+        if self.moveGrid.thinking and not self.chessGame:isComputerThinking() then
+            self:stopThinkingView()
+        end
+    end)
 
     -- safety net: if it's ever the computer's turn and nothing is making it
     -- move, start its turn (and log it, since it means there's a bug)
@@ -308,8 +316,9 @@ function ChessViewModel:newGame(isUserWhite, gameJustLaunched)
             self.toast:dismiss()
             self.boardGrid:clear()
             self.capturedPieces:clear()
+            self:stopThinkingView()
+            self.coachNote:hide()
             self.moveGrid:clear()
-            self.progressBar:hide()
             self.history:reset(self.chessGame:getBoard())
             self:refreshViews()
 
@@ -361,20 +370,21 @@ end
 function ChessViewModel:getComputersMove()
     DebugLog.add("getComputersMove (computer's turn: %s)", tostring(self.chessGame:isComputersTurn()))
     self.chessGame.moveTimeLimit = self:computerTimeBudget()
-    self:showProgressBar()
+    self.coachNote:hide()
+    self:updateThinkingView()
     self.chessGame:moveComputer(
         -- onProgressCallback
-        function(progress)
-            printDebug("ChessViewModel: progress = " .. progress .. "%".." time="..playdate.getElapsedTime(), DEBUG)
-            self.progressBar:updateProgress(progress)
+        function()
+            self:updateThinkingView()
         end,
 
         -- onDoneCallback
         function()
             self:clockMoved()
+            self:stopThinkingView()
             self.history:viewLatest()
             self:addMoveToHistory(self.chessGame:getComputersMove())
-            self.progressBar:hide()
+            self:showCoachNote()
             playSoundForGame(self.chessGame)
             if self.chessGame:isGameOver() then
                 self:showEndGameDialog(self.chessGame:getStatus())
@@ -482,9 +492,9 @@ function ChessViewModel:showHint()
         self:refreshViews()
     end
     local gameNumber = self.gameNumber
-    self:showProgressBar()
+    self.toast:show("Thinking of a hint...", 600)
     self.chessGame:findHint(function(uci)
-        self.progressBar:hide()
+        self.toast:dismiss()
         if gameNumber ~= self.gameNumber or uci == nil then return end
         local from, to = uci:sub(1, 2), uci:sub(3, 4)
         self.boardGrid:select(from)
@@ -505,6 +515,7 @@ function ChessViewModel:undoMove()
     local success = self.chessGame:undoMoves(count)
     if success then
         self.toast:show(count == 1 and "Undid 1 move." or "Undid 2 moves.", 50)
+        self.coachNote:hide()
         -- animate the earliest undone move backwards
         local usersMove = self.history:getMove(self.history:length() - count + 1)
         self.history:pop(count)
@@ -801,8 +812,9 @@ function ChessViewModel:showOnlineGame(view, moves)
     end
     self.boardGrid:clear()
     self.capturedPieces:clear()
+    self:stopThinkingView()
+    self.coachNote:hide()
     self.moveGrid:clear()
-    self.progressBar:hide()
     self.toast:dismiss()
     self:applyOnlineView(view)
     self:refreshViews()
@@ -1046,6 +1058,13 @@ function ChessViewModel:showNewGameDialog()
             self:showGameTypeDialog(function() self:startTwoPlayerGame() end)
         end },
         { label = "Online", run = function() self:showLobby() end },
+        { label = "Learning mode", detail = self.learningMode and "On" or "Off", run = function()
+            -- a switch: flip it and keep the list open on it
+            self:setLearningMode(not self.learningMode)
+            local again = self:showNewGameDialog()
+            again.selected = 4
+            again:markDirty()
+        end },
         { label = "About", detail = "how strong?", run = function() self:showAbout() end },
     })
     self.lastChoiceDialog = dialog
@@ -1155,11 +1174,47 @@ function ChessViewModel:clockMoved()
     end
 end
 
--- untimed games show "Thinking..." with a bar while the engine works; in
--- timed games the clock panel is in its place
-function ChessViewModel:showProgressBar()
-    if self.clock == nil then
-        self.progressBar:show()
+-- While the computer thinks: dots and a progress line in the move list
+-- cell its move will go in, and in learning mode the move it's leaning
+-- towards framed on the board. Called every frame while it thinks.
+function ChessViewModel:updateThinkingView()
+    local game = self.chessGame
+    if not game:isComputerThinking() then
+        self:stopThinkingView()
+        return
+    end
+    self.moveGrid:setThinking(true, game:thinkingProgress())
+    self.boardGrid:showConsideredMove(self.learningMode and game:consideredMove() or nil)
+end
+
+function ChessViewModel:stopThinkingView()
+    self.moveGrid:setThinking(false)
+    self.boardGrid:showConsideredMove(nil)
+end
+
+-- learning mode: after the computer's move, how it chose it (beside the
+-- board under the move list, or one line under the clocks in timed games)
+function ChessViewModel:showCoachNote()
+    local note = self.learningMode and self.chessGame:computerMoveNote()
+    if not note or self.chessGame.remote or self.twoPlayer then
+        self.coachNote:hide()
+        return
+    end
+    if self.clock then
+        self.coachNote:show(note, 187, true)
+    else
+        self.coachNote:show(note, 159)
+    end
+end
+
+---@param on boolean
+function ChessViewModel:setLearningMode(on)
+    self.learningMode = on
+    self.settings:set(SettingKeys.learningMode, on)
+    self.settings:save()
+    if not on then
+        self.coachNote:hide()
+        self.boardGrid:showConsideredMove(nil)
     end
 end
 
@@ -1190,7 +1245,7 @@ function ChessViewModel:updateClock()
         local side = clock:flagged()
         if side ~= nil then
             clock:pause()
-            self.progressBar:hide()
+            self:stopThinkingView()
             self.boardGrid:clearSelection()
             self.gameNumber += 1    -- drop the computer's pending turn, if any
             self.computerStartPending = false

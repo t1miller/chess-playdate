@@ -869,3 +869,82 @@ SimTest.add("app: levels 4-6 stop after their number of positions", function()
         ("stopped at %s positions"):format(tostring(s.nodes)))
     vm.chessGame:setDifficulty(assert(Levels.get("level 1")))
 end)
+
+-- a middlegame out of the book, black (the computer) to move
+local MIDDLEGAME_BLACK <const> = "2r2rk1/1b2qppp/p3pn2/1p6/3N4/P1N1P3/1P2QPPP/2R2RK1 b - - 0 18"
+
+SimTest.add("app: the computer's thinking shows in the move list", function()
+    startAppGame(true)
+    local before = { seconds = vm.chessGame.thinkSeconds, depth = vm.chessGame.maxDepth, nodes = vm.chessGame.maxNodes, pace = vm.chessGame.pace }
+    -- a time-limited search, so there's time to watch it
+    vm.chessGame:setDifficulty({ seconds = 4, depth = 64 })
+    vm:loadPosition(MIDDLEGAME_BLACK)
+    SimTest.waitUntil(function() return vm.chessGame:isComputerThinking() end, 5, "computer to think")
+    SimTest.waitFrames(20)
+    SimTest.expect(vm.moveGrid.thinking, "thinking shown in the move list")
+    SimTest.expectEq(vm.moveGrid.pendingCol, 1, "in white's column of a new row (a position with no moves)")
+    local p1 = vm.chessGame:thinkingProgress()
+    SimTest.expect(p1 > 0 and p1 < 1, ("part way (%.2f)"):format(p1))
+    SimTest.screenshot("40_thinking")
+    SimTest.waitFrames(15)
+    SimTest.expect(vm.chessGame:isComputerThinking() and vm.chessGame:thinkingProgress() >= p1, "progress only grows")
+    SimTest.expect(vm.boardGrid.consideredMove == nil, "no move on the board outside learning mode")
+    waitForComputerReply()
+    SimTest.expect(not vm.moveGrid.thinking, "dots gone after the move")
+    SimTest.expect(not isShown(vm.coachNote), "no note outside learning mode")
+    vm.chessGame:setDifficulty(before)
+end)
+
+SimTest.add("app: easy levels and book moves take a moment", function()
+    startAppGame(true)
+    vm.chessGame:setDifficulty(assert(Levels.get("level 1")))
+    vm:newGame(true, false)
+    waitForGameReady()
+    userMove("e2", "e4")
+    SimTest.waitUntil(function() return vm.chessGame:isComputerThinking() end, 5, "computer to think")
+    local started = playdate.getCurrentTimeMilliseconds()
+    SimTest.waitUntil(function() return not vm.chessGame:isComputerThinking() end, 5, "computer to move")
+    local took = playdate.getCurrentTimeMilliseconds() - started
+    SimTest.expect(took >= 400, ("took %d ms (at least ~500)"):format(took))
+    SimTest.expectEq(vm.chessGame.lastSearch and vm.chessGame.lastSearch.source, "book", "a book move")
+    SimTest.waitFrames(15)
+end)
+
+SimTest.add("app: learning mode shows what the computer considers and why it moved", function()
+    startAppGame(true)
+    -- turned on from the new game list, which stays open on it
+    local dialog = vm:showNewGameDialog()
+    SimTest.expectEq(dialog.choices[4].label, "Learning mode", "the switch")
+    SimTest.expectEq(dialog.choices[4].detail, vm.learningMode and "On" or "Off", "shows its state")
+    dialog:dismiss()
+    if vm.learningMode then vm:setLearningMode(false) end
+    vm:showNewGameDialog():choose(4)
+    SimTest.expect(vm.learningMode, "on")
+    SimTest.expectEq(vm.settings:get(SettingKeys.learningMode), true, "remembered")
+    local again = assert(vm.lastChoiceDialog)
+    SimTest.expect(again:isShowing() and again.selected == 4, "list still open on the switch")
+    SimTest.expectEq(again.choices[4].detail, "On", "now on")
+    SimTest.waitFrames(2)
+    SimTest.screenshot("41_learning_mode_switch")
+    again:dismiss()
+
+    local before = { seconds = vm.chessGame.thinkSeconds, depth = vm.chessGame.maxDepth, nodes = vm.chessGame.maxNodes, pace = vm.chessGame.pace }
+    vm.chessGame:setDifficulty({ seconds = 2, depth = 64 })
+    vm:loadPosition(MIDDLEGAME_BLACK)
+    SimTest.waitUntil(function() return vm.boardGrid.consideredMove ~= nil end, 5, "a move considered on the board")
+    SimTest.expectEq(#vm.boardGrid.consideredSprites, 2, "from and to squares framed")
+    SimTest.screenshot("42_considering")
+    waitForComputerReply()
+    SimTest.expect(vm.boardGrid.consideredMove == nil, "frames gone after the move")
+    SimTest.expect(isShown(vm.coachNote), "a note on the move")
+    SimTest.expect(vm.coachNote.text:find("^Saw %d+ moves ahead\n") ~= nil, "how far it looked: " .. vm.coachNote.text)
+    SimTest.screenshot("43_coach_note")
+
+    -- a new game clears it
+    vm:newGame(true, false)
+    waitForGameReady()
+    SimTest.expect(not isShown(vm.coachNote), "a new game clears the note")
+
+    vm:setLearningMode(false)
+    vm.chessGame:setDifficulty(before)
+end)
