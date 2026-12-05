@@ -131,8 +131,17 @@ int terminateSearchEarly(Thread *thread) {
 
     const Limits *limits = thread->limits;
 
+#if defined(ETHEREAL_PLAYDATE)
+    // PLAYDATE: check every 64 nodes. The device searches only ~1-2k
+    // nodes a second, so every 1024 let a search overrun its time by up
+    // to ~0.7 s; 64 is ~40 ms.
+    const uint64_t checkMask = 63;
+#else
+    const uint64_t checkMask = 1023;
+#endif
+
     return  thread->depth > 1
-        && (thread->nodes & 1023) == 1023
+        && (thread->nodes & checkMask) == checkMask
         && (limits->limitedBySelf || limits->limitedByTime)
         &&  elapsedTime(thread->info) >= thread->info->maxUsage;
 }
