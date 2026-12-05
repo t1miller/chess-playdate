@@ -229,6 +229,13 @@ static int searchImpl(Thread *thread, SearchFrame *frame, PVariation *pv, int al
 
     // Step 2. Abort Check. Exit the search if signaled by main thread or the
     // UCI thread, or if the search time has expired outside pondering mode
+    // PLAYDATE: every 16 nodes, let the game have its frame if this
+    // slice of thinking is used up (the search pauses and resumes here).
+    // The device searches only a few thousand nodes a second, so checking
+    // less often makes frames long (256 nodes took ~170 ms).
+    if ((thread->nodes & 15) == 15)
+        etherealPlatformPoll();
+
     if (ABORT_SIGNAL || (terminateSearchEarly(thread) && !IS_PONDERING))
         longjmp(thread->jbuffer, 1);
 
@@ -624,6 +631,13 @@ static int qsearchImpl(Thread *thread, SearchFrame *frame, PVariation *pv, int a
 
     // Step 1. Abort Check. Exit the search if signaled by main thread or the
     // UCI thread, or if the search time has expired outside pondering mode
+    // PLAYDATE: every 16 nodes, let the game have its frame if this
+    // slice of thinking is used up (the search pauses and resumes here).
+    // The device searches only a few thousand nodes a second, so checking
+    // less often makes frames long (256 nodes took ~170 ms).
+    if ((thread->nodes & 15) == 15)
+        etherealPlatformPoll();
+
     if (ABORT_SIGNAL || (terminateSearchEarly(thread) && !IS_PONDERING))
         longjmp(thread->jbuffer, 1);
 

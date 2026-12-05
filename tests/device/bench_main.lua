@@ -1,8 +1,7 @@
 -- Engine benchmark to run ON A PLAYDATE (build with tests/build_device_bench.sh).
 -- Measures the C engine (Ethereal) and the Lua engine (numbfish) on the
--- real hardware and shows the results on screen. The last step is one
--- 5-second search without a screen update, to see whether the device
--- tolerates a long blocking call.
+-- real hardware and shows the results on screen. bench.json is saved
+-- before every step, so if the device crashes it shows the step that did.
 
 import "CoreLibs/graphics"
 
@@ -19,14 +18,18 @@ local MIDDLEGAME <const> = "r1b2rk1/2q1b1pp/p2ppn2/1p6/3QP3/1BN1B3/PPP3PP/R4RK1 
 local lines = { "Chess engine benchmark (" .. (playdate.isSimulator and "Simulator" or "device") .. ")" }
 local results = {}
 
+local function save(status)
+    playdate.datastore.write({ status = status, results = results, lines = lines }, "bench", true)
+end
+
 local function show(text)
     lines[#lines + 1] = text
     print(text)
 end
 
-local function runEthereal(label, fen, ms)
+local function runEthereal(label, fen, ms, depthLimit)
     ethereal.newGame()
-    local move, depth, score, nodes, elapsed = ethereal.bestMove(fen, "", ms, 0)
+    local move, depth, score, nodes, elapsed = ethereal.bestMove(fen, "", ms, depthLimit or 0)
     -- divide first: nodes * 1000 overflows 32-bit Lua integers
     local nps = math.floor(nodes / math.max(elapsed, 1) * 1000)
     results[#results + 1] = { engine = "ethereal", label = label, ms = elapsed, depth = depth, nodes = nodes, nps = nps }
@@ -39,13 +42,44 @@ local steps = {
         ethereal.init(2)
         show(("C  init: %d ms"):format(now() - t))
     end,
+    -- same recursive work on the game's stack and on the engine task's
+    function()
+        local onMain = ethereal.benchStack(16, false)
+        local onTask = ethereal.benchStack(16, true)
+        results[#results + 1] = { engine = "c", label = "stack", mainMs = onMain, taskMs = onTask }
+        show(("C  2^16 calls: game stack %d ms, engine stack %d ms"):format(onMain, onTask))
+    end,
+    function()
+        local parts = {}
+        for depth = 1, 3 do
+            local t = now()
+            local n = ethereal.perft(START, depth)
+            parts[#parts + 1] = ("d%d=%d %dms"):format(depth, n, now() - t)
+        end
+        results[#results + 1] = { engine = "ethereal", label = "perft", detail = table.concat(parts, " ") }
+        show("C  perft " .. table.concat(parts, " "))
+    end,
+    -- the same perft on the game stack and on the engine stack
     function()
         local t = now()
-        local n = ethereal.perft(START, 4)
-        local ms = now() - t
-        show(("C  perft 4: %d in %d ms"):format(n, ms))
-        results[#results + 1] = { engine = "ethereal", label = "perft 4", ms = ms, nodes = n }
+        local here = ethereal.perftHere(START, 3)
+        local hereMs = now() - t
+        t = now()
+        local task = ethereal.perft(START, 3)
+        local taskMs = now() - t
+        results[#results + 1] = { engine = "ethereal", label = "perft3 stacks", gameStackMs = hereMs, taskStackMs = taskMs }
+        show(("C  perft 3 (%d/%d): game stack %d ms, engine stack %d ms"):format(here, task, hereMs, taskMs))
     end,
+    -- random reads: small table (fits the cache) vs large (external RAM)
+    function()
+        local small = ethereal.benchMemory(2, 200000)
+        local medium = ethereal.benchMemory(64, 200000)
+        local large = ethereal.benchMemory(1024, 200000)
+        results[#results + 1] = { engine = "c", label = "memory", smallMs = small, mediumMs = medium, largeMs = large }
+        show(("C  200k reads: 2KB %d ms, 64KB %d ms, 1MB %d ms"):format(small, medium, large))
+    end,
+    -- a short depth-limited search: how many nodes per second?
+    function() runEthereal("start d3", START, 0, 3) end,
     function() runEthereal("start", START, 1000) end,
     function() runEthereal("kiwipete", KIWIPETE, 1000) end,
     function() runEthereal("middlegame", MIDDLEGAME, 3000) end,
@@ -63,25 +97,45 @@ local steps = {
         results[#results + 1] = { engine = "numbfish", label = "start", ms = ms, depth = depth, nodes = searcher.nodes, nps = nps }
         show(("Lua start %dms: d%d %d nps"):format(ms, depth, nps))
     end,
+    -- a 3 s search a 20 ms slice per frame, as the game does it
     function()
-        show("C  5 s blocking search...")
+        ethereal.newGame()
+        assert(ethereal.startSearch(MIDDLEGAME, "", 3000, 0), "startSearch")
+        local t, frames = now(), 0
+        return function()
+            frames += 1
+            local move, depth, _, nodes, elapsed = ethereal.stepSearch(20)
+            if move == false then
+                return true -- keep stepping next frame
+            end
+            local ms = now() - t
+            local nps = math.floor(nodes / math.max(elapsed, 1) * 1000)
+            results[#results + 1] = { engine = "ethereal", label = "stepped", ms = ms, depth = depth, nodes = nodes, nps = nps, frames = frames }
+            show(("C  stepped %dms: d%d %s %dk nps, %d frames (%.1f fps)"):format(ms, depth, move, nps // 1000, frames, frames * 1000 / ms))
+        end
     end,
-    function() runEthereal("blocking", MIDDLEGAME, 5000) end,
     function()
         show("Done. Results saved as bench.json.")
-        playdate.datastore.write({ results = results, lines = lines }, "bench", true)
     end,
 }
 
 local step = 0
+local stepper = nil   -- a step that runs over several frames
 function playdate.update()
     gfx.clear()
     for i, text in ipairs(lines) do
         gfx.drawText(text, 6, 4 + (i - 1) * 20)
     end
+    if stepper then
+        if not stepper() then stepper = nil end
+        return
+    end
     -- run one step per frame, after the screen shows the previous result
     step += 1
     if steps[step] then
-        steps[step]()
+        save("running step " .. step)
+        local continuation = steps[step]()
+        if type(continuation) == "function" then stepper = continuation end
+        if not stepper then save(steps[step + 1] and ("finished step " .. step) or "done") end
     end
 end

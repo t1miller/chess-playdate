@@ -35,6 +35,13 @@ struct PVariation {
     int length;
 };
 
+// PLAYDATE: called every 16 nodes; supplied by c/ethereal_api.c, it may
+// pause the search to give the game a frame
+void etherealPlatformPoll(void);
+
+// PLAYDATE: set to stop a search early (see search.c)
+extern volatile int ABORT_SIGNAL;
+
 // PLAYDATE: results of the last completed iteration (see search.c)
 extern int LAST_SEARCH_DEPTH, LAST_SEARCH_SCORE;
 

@@ -29,6 +29,8 @@ local now <const> = playdate.getCurrentTimeMilliseconds
 local BOOK_PATH <const> = "engine/numbfish/books/Perfect2021.bin"
 -- Ethereal's transposition table size
 local HASH_MEGABYTES <const> = 2
+-- how long the engine thinks per frame before the game draws again
+local THINK_SLICE_MS <const> = 20
 
 local SAVE_VERSION <const> = 2
 
@@ -150,8 +152,10 @@ function ChessGame:playMove(uci, byUser)
     self:refreshStatus()
 end
 
--- the computer's move: from the opening book if possible, otherwise
--- Ethereal's best move within the time and depth limits
+-- The computer's move: from the opening book if possible, otherwise
+-- Ethereal's best move within the time and depth limits. Runs inside a
+-- coroutine: the search thinks for THINK_SLICE_MS, then yields so the game
+-- can draw a frame, and continues where it left off on the next resume.
 function ChessGame:chooseComputerMove()
     if self.book then
         local bookMove = self.book:pickMove(self.game)
@@ -160,11 +164,18 @@ function ChessGame:chooseComputerMove()
         end
     end
     local moves = table.concat(self.game.moves, " ")
-    local move, depth, score, nodes, ms = ethereal.bestMove(
-        self.game.startFen, moves, math.floor(self.thinkSeconds * 1000), self.maxDepth)
-    printDebug(("ChessGame: ethereal %s depth %s score %s nodes %s in %s ms")
-        :format(tostring(move), tostring(depth), tostring(score), tostring(nodes), tostring(ms)), DEBUG)
-    return move or self.game:legalMoves()[1]
+    if not ethereal.startSearch(self.game.startFen, moves, math.floor(self.thinkSeconds * 1000), self.maxDepth) then
+        return self.game:legalMoves()[1]
+    end
+    while true do
+        local move, depth, score, nodes, ms = ethereal.stepSearch(THINK_SLICE_MS)
+        if move ~= false then
+            printDebug(("ChessGame: ethereal %s depth %s score %s nodes %s in %s ms")
+                :format(tostring(move), tostring(depth), tostring(score), tostring(nodes), tostring(ms)), DEBUG)
+            return move or self.game:legalMoves()[1]
+        end
+        coroutine.yield()
+    end
 end
 
 function ChessGame:moveComputer(onProgressCallback, onDoneCallback)
@@ -177,9 +188,6 @@ function ChessGame:moveComputer(onProgressCallback, onDoneCallback)
     else
         self.computerThinking = true
         thinking = coroutine.create(function()
-            -- let a frame draw "Thinking..." first: the search itself
-            -- blocks until it's done (see c/ethereal_api.h)
-            coroutine.yield()
             local uci = self:chooseComputerMove()
             self:playMove(uci, false)
             self.computerThinking = false

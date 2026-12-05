@@ -7,7 +7,16 @@
 //       moves: the game's moves from fen, "e2e4 e7e5 ..." ("" for none)
 //       -> move ("e2e4"), depth, score (centipawns), nodes, elapsedMs
 //       -> nil if there are no legal moves or a move isn't legal
+//   ethereal.startSearch(fen, moves, timeLimitMs, depthLimit) -> true/false
+//   ethereal.stepSearch(sliceMs)
+//       -> false while still thinking (call again next frame)
+//       -> move, depth, score, nodes, elapsedMs when done; nil if it failed
+//   ethereal.cancelSearch()
 //   ethereal.perft(fen, depth) -> number of leaf positions
+//
+// The engine runs on its own stack (c/engine_task.c): the game stack on the
+// device is only ~10 KB. startSearch/stepSearch let a search run a slice
+// per frame, so the game keeps drawing while the computer thinks.
 //
 // Ethereal is free software under the GNU GPL v3 (c/ethereal/LICENSE).
 
@@ -17,6 +26,8 @@
 #include "ethereal_api.h"
 
 static PlaydateAPI *pd = NULL;
+
+static int pushResult(int status, EtherealResult *r);
 
 // the engine's clock (see c/ethereal/time.c)
 unsigned int etherealPlatformTimeMs(void) {
@@ -43,17 +54,112 @@ static int lua_bestMove(lua_State *L) {
     int timeLimitMs = pd->lua->getArgInt(3);
     int depthLimit = pd->lua->getArgInt(4);
     EtherealResult r;
-    if (fen == NULL || ethereal_best_move(fen, moves, timeLimitMs, depthLimit, &r) != 0) {
+    int status = fen == NULL ? -1 : ethereal_best_move(fen, moves, timeLimitMs, depthLimit, &r);
+    // Lua numbers are 32-bit on the Playdate; node counts fit comfortably
+    return pushResult(status, &r);
+}
+
+static int pushResult(int status, EtherealResult *r) {
+    if (status != 0) {
         pd->lua->pushNil();
         return 1;
     }
-    pd->lua->pushString(r.move);
-    pd->lua->pushInt(r.depth);
-    pd->lua->pushInt(r.score);
-    // Lua numbers are 32-bit on the Playdate; node counts fit comfortably
-    pd->lua->pushInt((int) r.nodes);
-    pd->lua->pushInt(r.elapsedMs);
+    pd->lua->pushString(r->move);
+    pd->lua->pushInt(r->depth);
+    pd->lua->pushInt(r->score);
+    pd->lua->pushInt((int) r->nodes);
+    pd->lua->pushInt(r->elapsedMs);
     return 5;
+}
+
+static int lua_startSearch(lua_State *L) {
+    (void) L;
+    int ok = ethereal_search_start(pd->lua->getArgString(1), pd->lua->getArgString(2),
+        pd->lua->getArgInt(3), pd->lua->getArgInt(4)) == 0;
+    pd->lua->pushBool(ok);
+    return 1;
+}
+
+static int lua_stepSearch(lua_State *L) {
+    (void) L;
+    EtherealResult r;
+    int status = ethereal_search_step(pd->lua->getArgInt(1), &r);
+    if (status == 1) {
+        pd->lua->pushBool(0);
+        return 1;
+    }
+    return pushResult(status, &r);
+}
+
+static int lua_cancelSearch(lua_State *L) {
+    (void) L;
+    ethereal_search_cancel();
+    return 0;
+}
+
+// --- diagnostics: is code slower on the engine task's stack? ----------------
+
+static volatile int benchSink;
+
+// recursive work with stack traffic, like a search
+static int __attribute__((noinline)) benchRecurse(int depth, int seed) {
+    int local[32];
+    for (int i = 0; i < 32; i++) local[i] = seed * 31 + i;
+    int sum = 0;
+    if (depth > 0)
+        for (int k = 0; k < 2; k++) sum += benchRecurse(depth - 1, local[k * 7]);
+    for (int i = 0; i < 32; i++) sum += local[i] ^ (sum >> 3);
+    return sum;
+}
+
+static int benchDepth;
+static void benchTask(void *unused) {
+    (void) unused;
+    benchSink = benchRecurse(benchDepth, 1);
+}
+
+#include "engine_task.h"
+
+// ethereal.benchStack(depth, onTask) -> milliseconds for 2^depth calls
+static int lua_benchStack(lua_State *L) {
+    (void) L;
+    benchDepth = pd->lua->getArgInt(1);
+    int onTask = pd->lua->getArgBool(2);
+    unsigned start = pd->system->getCurrentTimeMilliseconds();
+    if (onTask) engine_task_run(benchTask, NULL);
+    else benchTask(NULL);
+    pd->lua->pushInt((int) (pd->system->getCurrentTimeMilliseconds() - start));
+    return 1;
+}
+
+// ethereal.benchMemory(kilobytes, reads) -> ms for that many random reads
+// from a heap table of that size (is the external RAM the bottleneck?)
+static int lua_benchMemory(lua_State *L) {
+    (void) L;
+    int kb = pd->lua->getArgInt(1), reads = pd->lua->getArgInt(2);
+    uint32_t words = (uint32_t) kb * 256u;
+    uint32_t *table = pd->system->realloc(NULL, words * 4u);
+    if (table == NULL) { pd->lua->pushInt(-1); return 1; }
+    for (uint32_t i = 0; i < words; i++) table[i] = i * 2654435761u;
+    unsigned start = pd->system->getCurrentTimeMilliseconds();
+    uint32_t x = 12345, sum = 0;
+    for (int i = 0; i < reads; i++) {
+        x = x * 1664525u + 1013904223u;
+        sum += table[(x >> 8) % words];
+    }
+    benchSink = (int) sum;
+    pd->lua->pushInt((int) (pd->system->getCurrentTimeMilliseconds() - start));
+    pd->system->realloc(table, 0);
+    return 1;
+}
+
+// perft run directly on the game stack (small depths only: ~10 KB stack)
+uint64_t ethereal_perft_here(const char *fen, int depth);  // ethereal_api.c
+
+static int lua_perftHere(lua_State *L) {
+    (void) L;
+    pd->lua->pushInt((int) ethereal_perft_here(pd->lua->getArgString(1), pd->lua->getArgInt(2)));
+    return 1;
 }
 
 static int lua_perft(lua_State *L) {
@@ -74,7 +180,13 @@ int eventHandler(PlaydateAPI *playdate, PDSystemEvent event, uint32_t arg) {
             { lua_init, "ethereal.init" },
             { lua_newGame, "ethereal.newGame" },
             { lua_bestMove, "ethereal.bestMove" },
+            { lua_startSearch, "ethereal.startSearch" },
+            { lua_stepSearch, "ethereal.stepSearch" },
+            { lua_cancelSearch, "ethereal.cancelSearch" },
             { lua_perft, "ethereal.perft" },
+            { lua_benchStack, "ethereal.benchStack" },
+            { lua_benchMemory, "ethereal.benchMemory" },
+            { lua_perftHere, "ethereal.perftHere" },
         };
         for (size_t i = 0; i < sizeof(functions) / sizeof(functions[0]); i++) {
             if (!pd->lua->addFunction(functions[i].fn, functions[i].name, &err))

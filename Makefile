@@ -26,6 +26,7 @@ VPATH += c c/ethereal
 SRC = \
 	c/main.c \
 	c/ethereal_api.c \
+	c/engine_task.c \
 	$(wildcard c/ethereal/*.c)
 
 UINCDIR = c c/ethereal

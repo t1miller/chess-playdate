@@ -104,6 +104,37 @@ int main(void) {
         printf("FAIL illegal move in the list accepted\n");
     }
 
+    // a search run a slice at a time (pausing between slices) finds the
+    // same move with the same node count as one run straight through
+    const char *mid = "r1b2rk1/2q1b1pp/p2ppn2/1p6/3QP3/1BN1B3/PPP3PP/R4RK1 w - - 0 1";
+    EtherealResult blocking, stepped;
+    ethereal_new_game();
+    ethereal_best_move(mid, "", 0, 14, &blocking);
+    ethereal_new_game();
+    checks++;
+    if (ethereal_search_start(mid, "", 0, 14) != 0) { failures++; printf("FAIL search_start\n"); }
+    int steps = 0, status;
+    while ((status = ethereal_search_step(1, &stepped)) == 1) steps++;
+    expectU64((uint64_t) status, 0, "stepped search finished");
+    expectStr(stepped.move, blocking.move, "stepped vs blocking: move");
+    expectU64(stepped.nodes, blocking.nodes, "stepped vs blocking: nodes");
+    checks++;
+    if (steps < 5) { failures++; printf("FAIL only %d pauses: the search didn't yield\n", steps); }
+    printf("stepped search paused %d times\n", steps);
+
+    // cancelling mid-search, then searching again
+    ethereal_new_game();
+    ethereal_search_start(mid, "", 0, 30);
+    ethereal_search_step(1, &stepped);
+    ethereal_search_cancel();
+    checks++;
+    if (ethereal_search_active()) { failures++; printf("FAIL search still active after cancel\n"); }
+    ethereal_new_game();
+    checks++;
+    if (ethereal_best_move(mid, "", 0, 14, &r) != 0) { failures++; printf("FAIL search after cancel\n"); }
+    expectStr(r.move, blocking.move, "search after cancel: move");
+    expectU64(r.nodes, blocking.nodes, "search after cancel: nodes");
+
     // time limit is respected
     ethereal_new_game();
     ethereal_best_move("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1", "", 300, 0, &r);

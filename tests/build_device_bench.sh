@@ -17,7 +17,14 @@ rm -f "$WORK/src"/pdex.*
 cp tests/device/bench_main.lua "$WORK/src/main.lua"
 sed -i '' -e "s/^bundleID=.*/bundleID=com.trent.chess.bench/" -e "s/^name=.*/name=Chess Bench/" "$WORK/src/pdxinfo"
 
-if ! make -s device_bin simulator_bin > "$WORK/make.log" 2>&1; then
+# BENCH_OPT overrides the device compiler optimisation (default: the SDK's)
+# -B rebuilds everything, so a changed OPT takes effect
+if [ -n "${BENCH_OPT:-}" ]; then
+    make -s -B OPT="$BENCH_OPT" device_bin simulator_bin > "$WORK/make.log" 2>&1
+else
+    make -s -B device_bin simulator_bin > "$WORK/make.log" 2>&1
+fi
+if [ $? -ne 0 ]; then
     echo "C BUILD FAILED"; grep -E "error" "$WORK/make.log" | head -20; exit 1
 fi
 cp build/pdex.elf build/pdex.dylib "$WORK/src/"
