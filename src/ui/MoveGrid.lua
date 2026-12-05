@@ -20,10 +20,15 @@ function MoveGrid:init(x, y)
     self.width = 145
     self.emptyMove = "   ..."
     self.moveFont = gfx.font.new("fonts/Roobert-10-Bold")
+    -- rows shown newest first: {{white, black}, ...}
     self.moveList = {
         {self.emptyMove,self.emptyMove},
     }
+    -- how many rows the list is scrolled down
     self.moveListOffset = 0
+    -- visible row/column of the highlighted move, or nil for none
+    self.highlightRow = nil
+    self.highlightCol = nil
 
     self:loadGridView()
 
@@ -38,7 +43,8 @@ function MoveGrid:init(x, y)
             return
         end
 
-        selfself:drawMoveAndHighlight(selected, row, column, x, y, width, height)
+        local highlighted = row == selfself.highlightRow and column == selfself.highlightCol
+        selfself:drawMoveAndHighlight(highlighted, row, column, x, y, width, height)
     end
 
     self:draw()
@@ -107,104 +113,43 @@ function MoveGrid:drawVerticalDivider(x, y, width, height, row)
     gfx.popContext()
 end
 
-function MoveGrid:setMoveToActiveMove()
-    if #self.moveList < 1 then
-        return
-    end
-
-    self.moveListOffset = 0
-    if self.moveList[1][1] == self.emptyMove then
-        self.gridview:setSelection(1,1,1)
+-- Show the moves and highlight the one that led to the viewed position.
+-- rows: {{white, black}, ...} oldest first (GameHistory:getMoveRows())
+-- viewIndex: number of half-moves into the game being viewed (0 = start)
+function MoveGrid:show(rows, viewIndex)
+    if #rows == 0 then
+        self.moveList = { {self.emptyMove, self.emptyMove} }
     else
-        self.gridview:setSelection(1,1,2)
+        self.moveList = {}
+        for i = #rows, 1, -1 do
+            table.insert(self.moveList, rows[i])
+        end
     end
 
-    printDebug("MoveGrid: setMoveToActiveMove() drawing()", DEBUG)
+    if viewIndex == 0 then
+        self.moveListOffset = 0
+        self.highlightRow = nil
+        self.highlightCol = nil
+    else
+        -- newest move is row 1; white's half-moves are odd
+        local listRow = #rows - (viewIndex + 1) // 2 + 1
+        local visibleRows = self.gridview:getNumberOfRowsInSection(1)
+        -- scroll just enough to keep the highlighted row visible
+        if listRow - self.moveListOffset < 1 then
+            self.moveListOffset = listRow - 1
+        elseif listRow - self.moveListOffset > visibleRows then
+            self.moveListOffset = listRow - visibleRows
+        end
+        self.moveListOffset = math.max(0, math.min(self.moveListOffset, math.max(0, #self.moveList - visibleRows)))
+        self.highlightRow = listRow - self.moveListOffset
+        self.highlightCol = (viewIndex % 2 == 1) and 1 or 2
+    end
+
+    printDebug("MoveGrid: show() drawing", DEBUG)
     self:draw()
 end
 
 function MoveGrid:clear()
-    printDebug("MoveGrid: clear()", DEBUG)
-    self.moveList = {
-        {self.emptyMove,self.emptyMove}
-    }
     self.moveListOffset = 0
-    self.gridview:setSelection(1,1,1)
-    self:draw()
-end
-
-function MoveGrid:updateMoveGrid(moves, whiteMoved)
-    self.moveList = moves
-    if whiteMoved then
-        self.gridview:setSelection(1,1,1)
-    else
-        self.gridview:setSelection(1,1,2)
-    end
-    printDebug("MoveGrid: updateMoveGrid() drawing", DEBUG)
-    self:draw()
-end
-
-function MoveGrid:removeLastTwoMoves()
-    if #self.moveList < 1 then return end
-    table.remove(self.moveList,1)
-    if #self.moveList == 0 then
-        -- reset movegrid, reset move idx, redraw view
-        self:clear()
-        return
-    end
-    printDebug("MoveGrid: removeLastTwoMoves() drawing", DEBUG)
-    self:draw()
-end
-
-function MoveGrid:prevMove()
-    local _, row, col = self.gridview:getSelection()
-    if self.moveListOffset + row >= #self.moveList and col == 1 then
-        -- reached the end of the list, no prev moves
-        return
-    end
-
-    local newRow = iif(col == 1, row + 1, row)
-    local newCol = iif(col == 1, 2, 1)
-    if newRow == 5 then
-        newRow = 4
-        self.moveListOffset += 1
-    end
-
-    printDebug("MoveGrid: prevMove() drawing", DEBUG)
-
-    self.gridview:setSelection(1, newRow, newCol)
-    self:draw()
-end
-
-function MoveGrid:nextMove()
-
-    local _, row, col = self.gridview:getSelection()
-    if self.moveListOffset == 0 and row == 1 and col == 2 then
-        -- reached front of list, no next moves
-        return
-    end
-
-    local newRow = iif(col == 2, row - 1, row)
-    local newCol = iif(col == 1, 2, 1)
-    if newRow == 0 then
-        newRow = 1
-        self.moveListOffset -= 1
-    end
-
-    printDebug("MoveGrid: nextMove() drawing", DEBUG)
-
-    self.gridview:setSelection(1, newRow, newCol)
-    self:draw()
-end
-
--- todo might need to add higlighted move
-function MoveGrid:toSavedTable()
-    return {
-        moveList = self.moveList,
-    }
-end
-
-function MoveGrid:initFromSavedTable(data)
-    self.moveListOffset = 0
-    self:updateMoveGrid(data["moveList"], false)
+    self:show({}, 0)
 end

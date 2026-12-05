@@ -12,6 +12,8 @@ import 'helper/SoundHelper'
 import 'helper/Settings'
 import 'helper/GameSave'
 import 'game/ChessGame'
+import 'game/GameHistory'
+import 'game/Board'
 
 
 local DEBUG <const> = false
@@ -48,6 +50,9 @@ function ChessViewModel:init()
 
     -- persisted game, loaded once the engine finishes initializing
     self.gameSave = GameSave()
+
+    -- positions and moves of the current game, and which one is shown
+    self.history = GameHistory.new(nil)
 
     -- setup engine
     self.chessGame = ChessGame()
@@ -94,10 +99,11 @@ function ChessViewModel:newGame(isUserWhite, gameJustLaunched)
         function ()
             self.toast:dismiss()
             self.boardGrid:clear()
-            self.boardGrid:addBoard(self.chessGame:getBoard())
             self.capturedPieces:clear()
             self.moveGrid:clear()
             self.progressBar:hide()
+            self.history:reset(self.chessGame:getBoard())
+            self:refreshViews()
 
             local loadedGame = false
             if gameJustLaunched and self.gameSave:exists() then
@@ -106,22 +112,6 @@ function ChessViewModel:newGame(isUserWhite, gameJustLaunched)
                 self.toast:show("Loaded previous game.", 60)
                 loadedGame = true
             end
-            -- self.progressBar:show()
-            -- self.boardGrid:addBoard(self.chessGame:getBoard())
-            -- self.capturedPieces:addPieces({
-            --     ["p"] = 7,
-            --     ["P"] = 7,
-            --     ["n"] = 2,
-            --     ["N"] = 2,
-            --     ["b"] = 2,
-            --     ["B"] = 2,
-            --     ["r"] = 2,
-            --     ["R"] = 2,
-            --     ["q"] = 3,
-            --     ["Q"] = 6,
-            -- })
-            -- self:showEndGameDialog(GAME_STATUS.USER_WON)
-
             playGameStartSound()
             if not loadedGame and not self.isUserWhite then
                 self:getComputersMove()
@@ -129,6 +119,28 @@ function ChessViewModel:newGame(isUserWhite, gameJustLaunched)
             self.isGameReady = true
         end
     )
+end
+
+-- Redraw the board, move list and captured pieces for the position the
+-- history is showing. With animateMove, the moved piece slides along it
+-- (backwards if reverse) and onAnimationDone runs when it lands.
+function ChessViewModel:refreshViews(animateMove, reverse, onAnimationDone)
+    local board = self.history:getViewedBoard()
+    self.boardGrid:showPosition(board, animateMove, reverse, onAnimationDone)
+    self.moveGrid:show(self.history:getMoveRows(), self.history:getViewIndex())
+    self.capturedPieces:addPieces(Board.missingPieces(board))
+end
+
+-- record a move the engine just played and show it
+function ChessViewModel:addMoveToHistory(move, onAnimationDone)
+    local board = self.chessGame:getBoard()
+    if board == self.history:getLatestBoard() then
+        -- no move was played (e.g. the computer has no reply after mate)
+        if onAnimationDone then onAnimationDone() end
+        return
+    end
+    self.history:push(move, board, self.chessGame:getLastMoveText())
+    self:refreshViews(move, false, onAnimationDone)
 end
 
 function ChessViewModel:getComputersMove()
@@ -142,11 +154,8 @@ function ChessViewModel:getComputersMove()
 
         -- onDoneCallback
         function()
-            self.boardGrid:setBoardToActivePos()
-            self.boardGrid:addMove(self.chessGame:getComputersMove())
-            self.boardGrid:addBoard(self.chessGame:getBoard())
-            self.capturedPieces:addPieces(self.chessGame:getMissingPieces())
-            self.moveGrid:updateMoveGrid(self.chessGame:getPGNMoves(), not self.isUserWhite)
+            self.history:viewLatest()
+            self:addMoveToHistory(self.chessGame:getComputersMove())
             self.progressBar:hide()
             playSoundForGame(self.chessGame)
             if self.chessGame:isGameOver() then
@@ -163,22 +172,19 @@ function ChessViewModel:getUsersMove()
     if not result then
         return false
     end
-    self.boardGrid:addMove(self.chessGame:getUsersMove(),
-        function()
-            self:getComputersMove()
-        end
-    )
-    self.boardGrid:addBoard(self.chessGame:getBoard())
-    self.capturedPieces:addPieces(self.chessGame:getMissingPieces())
-    self.moveGrid:updateMoveGrid(self.chessGame:getPGNMoves(), self.isUserWhite)
+    -- the computer replies once the user's piece has landed
+    self:addMoveToHistory(self.chessGame:getUsersMove(), function()
+        self:getComputersMove()
+    end)
     return true
 end
 
 function ChessViewModel:gameStateMachine()
-    self.boardGrid:setBoardToActivePos()
-    self.moveGrid:setMoveToActiveMove()
-    self.capturedPieces:addPieces(self.chessGame:getMissingPieces(self.boardGrid:getVisibleBoard()))
-    
+    -- moves are always made from the current position
+    if self.history:viewLatest() then
+        self:refreshViews()
+    end
+
     local didMove = self:getUsersMove()
     playSoundForGame(self.chessGame)
     if not didMove then
@@ -191,24 +197,31 @@ function ChessViewModel:undoMove()
     local success = self.chessGame:undoLastTwoMoves()
     if success then
         self.toast:show("Undid 2 moves.", 50)
-        self.boardGrid:setBoardToActivePos()
-        self.boardGrid:removeBoard()
-        self.boardGrid:removeBoard()
+        -- animate the user's move (the earlier of the two) backwards
+        local usersMove = self.history:getMove(self.history:length() - 1)
+        self.history:pop(2)
+        if self.history:getLatestBoard() ~= self.chessGame:getBoard() then
+            -- history didn't match the engine (e.g. a save without history)
+            self.history:reset(self.chessGame:getBoard())
+            usersMove = nil
+        end
         self.boardGrid:clearAvailableMoves()
-        self.capturedPieces:addPieces(self.chessGame:getMissingPieces(self.boardGrid:getVisibleBoard()))
-        self.moveGrid:removeLastTwoMoves()
+        self:refreshViews(usersMove, true)
     else
         self.toast:show("Nothing to undo.",50)
     end
 end
 
 function ChessViewModel:loadPrevGame()
-    self.boardGrid:initFromSavedTable(self.gameSave:get(GAME_SAVE_KEYS.BoardGrid))
-    self.moveGrid:initFromSavedTable(self.gameSave:get(GAME_SAVE_KEYS.MoveGrid))
     self.chessGame:initFromSavedTable(self.gameSave:get(GAME_SAVE_KEYS.ChessGame))
 
-    -- todo is this neccessary
-    self.capturedPieces:addPieces(self.chessGame:getMissingPieces())
+    local history = GameHistory.fromSavedTable(self.gameSave:get(GAME_SAVE_KEYS.History))
+    if history == nil or history:getLatestBoard() ~= self.chessGame:getBoard() then
+        -- save from an older version: keep the position, without move history
+        history = GameHistory.new(self.chessGame:getBoard())
+    end
+    self.history = history
+    self:refreshViews()
 
     -- the save file is kept until a newer save replaces it, so quitting
     -- while the computer is thinking still leaves a game to resume
@@ -227,22 +240,30 @@ function ChessViewModel:saveGame()
         return
     end
 
-    self.gameSave:put(GAME_SAVE_KEYS.BoardGrid,self.boardGrid:toSavedTable())
-    self.gameSave:put(GAME_SAVE_KEYS.MoveGrid,self.moveGrid:toSavedTable())
-    self.gameSave:put(GAME_SAVE_KEYS.ChessGame,self.chessGame:toSavedTable())
+    self.gameSave:put(GAME_SAVE_KEYS.History, self.history:toSavedTable())
+    self.gameSave:put(GAME_SAVE_KEYS.ChessGame, self.chessGame:toSavedTable())
     self.gameSave:save()
 end
 
 function ChessViewModel:cranked()
     local crankTicks = playdate.getCrankTicks(4)
     if crankTicks == 1 then
-        self.boardGrid:nextPosition()
-        self.capturedPieces:addPieces(self.chessGame:getMissingPieces(self.boardGrid:getVisibleBoard()))
-        self.moveGrid:nextMove()
+        self:stepHistory(1)
     elseif crankTicks == -1 then
-        self.boardGrid:previousPosition()
-        self.capturedPieces:addPieces(self.chessGame:getMissingPieces(self.boardGrid:getVisibleBoard()))
-        self.moveGrid:prevMove()
+        self:stepHistory(-1)
+    end
+end
+
+-- show the next (1) or previous (-1) position, animating the move between them
+function ChessViewModel:stepHistory(delta)
+    local before = self.history:getViewIndex()
+    if not self.history:step(delta) then
+        return
+    end
+    if delta > 0 then
+        self:refreshViews(self.history:getMove(self.history:getViewIndex()), false)
+    else
+        self:refreshViews(self.history:getMove(before), true)
     end
 end
 

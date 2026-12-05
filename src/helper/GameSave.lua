@@ -1,8 +1,7 @@
 import 'helper/Utils'
 
 GAME_SAVE_KEYS = {
-    BoardGrid = "saved data for board",
-    MoveGrid = "saved data for move grid",
+    History = "saved data for game history",
     ChessGame = "saved data for chessgame"
 }
 

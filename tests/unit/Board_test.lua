@@ -47,5 +47,18 @@ eq(Board.isPromotion(PROMO, 8, 7, 8), false, "king to the 8th rank is not a prom
 eq(Board.isPromotion(START, 5, 2, 4), false, "e2-e4 is not a promotion")
 eq(Board.isPromotion(START, 5, 7, 5), false, "e7-e5 is not a promotion")
 
+-- missing pieces
+local missing = Board.missingPieces(START)
+eq(missing.p + missing.P + missing.q + missing.K, 0, "nothing missing at the start")
+local AFTER_TRADES = "rnb.kbnr\npppp.ppp\n........\n........\n........\n........\nPPPP.PPP\nRNB.KBNR\n"
+missing = Board.missingPieces(AFTER_TRADES)
+eq(missing.q, 1, "black queen missing")
+eq(missing.Q, 1, "white queen missing")
+eq(missing.p, 1, "one black pawn missing")
+eq(missing.P, 1, "one white pawn missing")
+eq(missing.N, 0, "knights all there")
+local TWO_QUEENS = "....k...\n........\n........\n........\n........\n........\n........\nQQ..K...\n"
+eq(Board.missingPieces(TWO_QUEENS).Q, -1, "promoted second queen counts as -1")
+
 print(("%d checks, %d failures"):format(checks, failures))
 os.exit(failures == 0 and 0 or 1)

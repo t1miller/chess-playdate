@@ -3,6 +3,7 @@
 
 import "ChessViewModel"
 import "game/Board"
+import "game/GameHistory"
 
 local START <const> = "rnbqkbnr\npppppppp\n........\n........\n........\n........\nPPPPPPPP\nRNBQKBNR\n"
 
@@ -35,6 +36,28 @@ local function waitForComputerReply()
     SimTest.waitFrames(15) -- let the reply animation finish
 end
 
+-- after animations settle, every piece sprite on screen must match the
+-- board BoardGrid is showing: same piece, resting on its square
+local function expectSpritesMatchBoard(description)
+    SimTest.waitFrames(15)
+    local grid = vm.boardGrid
+    for row = 1, 8 do
+        for col = 1, 8 do
+            local want = grid:getPieceAt(row, col)
+            local entry = grid.piecesSprites[row][col]
+            local where = ("%s: screen %d,%d"):format(description, row, col)
+            if want == Board.EMPTY then
+                SimTest.expect(entry[2] == nil or entry[2] == Board.EMPTY, where .. " to be empty, sprite shows " .. tostring(entry[2]))
+            else
+                SimTest.expectEq(entry[2], want, where .. " piece")
+                local x, y = grid:calculateXYfromRowCol(row, col)
+                SimTest.expect(entry[1].x == x and entry[1].y == y,
+                    ("%s sprite at %s,%s, square is at %s,%s"):format(where, tostring(entry[1].x), tostring(entry[1].y), x, y))
+            end
+        end
+    end
+end
+
 local function startAppGame(isUserWhite)
     if vm == nil then
         vm = ChessViewModel()
@@ -48,7 +71,7 @@ end
 
 SimTest.add("app: launches as white with the starting position", function()
     startAppGame(true)
-    SimTest.expectEq(vm.boardGrid:getVisibleBoard(), START, "visible board")
+    SimTest.expectEq(vm.boardGrid:getBoard(), START, "visible board")
     -- white at the bottom: screen row 8, column 1 is a1
     SimTest.expectEq(vm.boardGrid:getPieceAt(8, 1), "R", "bottom-left is a white rook")
     SimTest.expectEq(vm.boardGrid:getPieceAt(1, 5), "k", "black king on e8 at the top")
@@ -60,7 +83,7 @@ SimTest.add("app: user move, computer reply, move list", function()
     userMove("e2", "e4")
     SimTest.expectEq(Board.pieceAt(vm.chessGame:getBoard(), 5, 4), "P", "pawn on e4")
     waitForComputerReply()
-    SimTest.expectEq(vm.boardGrid:getVisibleBoard(), vm.chessGame:getBoard(), "view shows the engine's board")
+    SimTest.expectEq(vm.boardGrid:getBoard(), vm.chessGame:getBoard(), "view shows the engine's board")
     local moves = vm.moveGrid.moveList
     SimTest.expectEq(#moves, 1, "one row in the move list")
     SimTest.expect(string.find(moves[1][1], "e4", 1, true) ~= nil, "first move mentions e4, got '" .. tostring(moves[1][1]) .. "'")
@@ -71,11 +94,25 @@ SimTest.add("app: crank back through history and return", function()
     startAppGame(true)
     userMove("d2", "d4")
     waitForComputerReply()
-    vm.boardGrid:previousPosition()
-    vm.boardGrid:previousPosition()
-    SimTest.expectEq(vm.boardGrid:getVisibleBoard(), START, "two steps back is the start")
-    vm.boardGrid:setBoardToActivePos()
-    SimTest.expectEq(vm.boardGrid:getVisibleBoard(), vm.chessGame:getBoard(), "back to the current position")
+    vm:stepHistory(-1)
+    SimTest.expectEq(vm.moveGrid.highlightRow, 1, "one back: newest row highlighted")
+    SimTest.expectEq(vm.moveGrid.highlightCol, 1, "one back: white's move highlighted")
+    vm:stepHistory(-1)
+    SimTest.expectEq(vm.boardGrid:getBoard(), START, "two steps back is the start")
+    SimTest.expectEq(vm.moveGrid.highlightRow, nil, "nothing highlighted at the start")
+    SimTest.expectEq(vm.capturedPieces.missingPieces.p, 0, "captured pieces follow the view")
+    vm:stepHistory(-1)
+    SimTest.expectEq(vm.history:getViewIndex(), 0, "can't step before the start")
+    expectSpritesMatchBoard("cranked to the start")
+    SimTest.screenshot("05_cranked_to_start")
+    vm:stepHistory(1)
+    vm:stepHistory(1)
+    SimTest.expectEq(vm.boardGrid:getBoard(), vm.chessGame:getBoard(), "back to the current position")
+    SimTest.expectEq(vm.moveGrid.highlightCol, 2, "black's reply highlighted")
+    -- pressing A while viewing history returns to the latest position first
+    vm:stepHistory(-1)
+    clickSquare("a2")
+    SimTest.expect(vm.history:isViewingLatest(), "A returns to the latest position")
 end)
 
 SimTest.add("app: undo restores the start", function()
@@ -85,7 +122,7 @@ SimTest.add("app: undo restores the start", function()
     vm:undoMove()
     SimTest.waitFrames(15)
     SimTest.expectEq(vm.chessGame:getBoard(), START, "engine board")
-    SimTest.expectEq(vm.boardGrid:getVisibleBoard(), START, "visible board")
+    SimTest.expectEq(vm.boardGrid:getBoard(), START, "visible board")
     SimTest.expectEq(vm.chessGame:getStatus(), GAME_STATUS.NEW_GAME, "status")
 end)
 
@@ -101,7 +138,8 @@ SimTest.add("app: playing black flips the board and the computer opens", functio
     userMove("e7", "e5")
     SimTest.expectEq(Board.pieceAt(vm.chessGame:getBoard(), 5, 5), "p", "black pawn on e5")
     waitForComputerReply()
-    SimTest.expectEq(vm.boardGrid:getVisibleBoard(), vm.chessGame:getBoard(), "view shows the engine's board")
+    SimTest.expectEq(vm.boardGrid:getBoard(), vm.chessGame:getBoard(), "view shows the engine's board")
+    expectSpritesMatchBoard("black after e5")
     SimTest.screenshot("04_black_after_e5")
 end)
 
@@ -113,7 +151,66 @@ SimTest.add("app: save as black writes absolute boards", function()
     vm:saveGame()
     local saved = GameSave()
     SimTest.expect(saved:exists(), "save file written")
-    local boardData = saved:get(GAME_SAVE_KEYS.BoardGrid)
-    SimTest.expectEq(boardData.orientation, "absolute", "orientation marker")
-    SimTest.expectEq(boardData.boardList[#boardData.boardList], vm.chessGame:getBoard(), "last saved board is absolute")
+    local historyData = saved:get(GAME_SAVE_KEYS.History)
+    SimTest.expectEq(historyData.boards[#historyData.boards], vm.chessGame:getBoard(), "last saved board is absolute")
+end)
+
+SimTest.add("app: move list scrolls to keep the viewed move visible", function()
+    startAppGame(true)
+    for _, m in ipairs({ { "a2", "a3" }, { "b2", "b3" }, { "c2", "c3" }, { "h2", "h3" }, { "g2", "g3" } }) do
+        userMove(m[1], m[2])
+        waitForComputerReply()
+    end
+    SimTest.expectEq(#vm.moveGrid.moveList, 5, "five rows")
+    SimTest.expectEq(vm.moveGrid.highlightRow, 1, "latest move on the top row")
+    for _ = 1, 9 do vm:stepHistory(-1) end
+    SimTest.expectEq(vm.history:getViewIndex(), 1, "viewing after white's first move")
+    SimTest.expectEq(vm.moveGrid.moveListOffset, 1, "scrolled down one row")
+    SimTest.expectEq(vm.moveGrid.highlightRow, 4, "first move on the bottom visible row")
+    SimTest.expectEq(vm.moveGrid.highlightCol, 1, "white's move")
+    expectSpritesMatchBoard("cranked back 9 moves")
+    SimTest.screenshot("06_move_list_scrolled")
+    vm.history:viewLatest()
+    vm:refreshViews()
+    SimTest.expectEq(vm.moveGrid.highlightRow, 1, "back to the top")
+end)
+
+SimTest.add("app: undo removes two moves from the history", function()
+    startAppGame(true)
+    userMove("e2", "e4")
+    waitForComputerReply()
+    userMove("d2", "d3")
+    waitForComputerReply()
+    local boardAfterFirstPair = vm.history.boards[3]
+    vm:undoMove()
+    SimTest.waitFrames(15)
+    SimTest.expectEq(vm.history:length(), 2, "two half-moves left")
+    SimTest.expectEq(vm.boardGrid:getBoard(), boardAfterFirstPair, "board after the first pair")
+    SimTest.expectEq(vm.chessGame:getBoard(), boardAfterFirstPair, "engine agrees")
+    SimTest.expectEq(#vm.moveGrid.moveList, 1, "one move row left")
+    expectSpritesMatchBoard("after undo")
+end)
+
+SimTest.add("app: history survives save and load", function()
+    startAppGame(true)
+    userMove("e2", "e4")
+    waitForComputerReply()
+    userMove("g1", "f3")
+    waitForComputerReply()
+    local board = vm.chessGame:getBoard()
+    local rows = vm.history:getMoveRows()
+    vm:saveGame()
+
+    -- wipe the in-memory history, then load from the file on disk
+    vm.history = GameHistory.new(START)
+    vm.gameSave = GameSave()
+    vm:loadPrevGame()
+    SimTest.expectEq(vm.history:length(), 4, "four half-moves restored")
+    SimTest.expectEq(vm.history:getLatestBoard(), board, "latest board restored")
+    SimTest.expectEq(vm.boardGrid:getBoard(), board, "board shown")
+    SimTest.expectEq(vm.history:getMoveRows()[2][1], rows[2][1], "move text restored")
+    vm:stepHistory(-1)
+    SimTest.expectEq(vm.history:getViewIndex(), 3, "can crank back through the loaded history")
+    expectSpritesMatchBoard("loaded game, one step back")
+    vm.history:viewLatest()
 end)

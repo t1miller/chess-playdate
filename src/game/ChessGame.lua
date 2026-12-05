@@ -245,36 +245,15 @@ function ChessGame:setDifficulty(params)
     printDebug("ChessGame: difficulty set: timeout = " .. Js_searchTimeout .. " seconds, depth = " .. Js_maxDepth, DEBUG)
 end
 
--- start with all the pieces, then remove the pieces on the board
-function ChessGame:getMissingPieces(board)
-    local pieceCount = {
-        ["p"] = 8,
-        ["P"] = 8,
-        ["n"] = 2,
-        ["N"] = 2,
-        ["b"] = 2,
-        ["B"] = 2,
-        ["r"] = 2,
-        ["R"] = 2,
-        ["q"] = 1,
-        ["Q"] = 1,
-        ["k"] = 1,
-        ["K"] = 1,
-    }
-
-    local boardToUse = board or self:getBoard()
-    local boardPieces = boardToUse:gsub("[%c%p%s]", "")
-    for i = 1, boardPieces:len() do
-        local piece = boardPieces:sub(i, i)
-        pieceCount[piece] -= 1
-    end
-
-    return pieceCount
-end
-
 -- board string with white at the bottom (see game/Board.lua)
 function ChessGame:getBoard()
     return Engine.getBoard()
+end
+
+-- the last move as written in the engine's PGN, e.g. "1.e2-e4" or "Nb8-c6"
+function ChessGame:getLastMoveText()
+    local tokens = splitString(Js_pgn, " ")
+    return tokens[#tokens] or ""
 end
 
 function ChessGame:getPGNMoves()

@@ -40,6 +40,20 @@ function Board.isPromotion(boardBefore, fromFile, fromRank, toRank)
     return (piece == "P" and toRank == 8) or (piece == "p" and toRank == 1)
 end
 
+-- how many of each piece are missing from the board compared with the
+-- starting set, e.g. {p = 1, N = 0, ...}. Negative after a promotion
+-- (e.g. Q = -1 for a second white queen).
+function Board.missingPieces(boardStr)
+    local counts = {
+        p = 8, P = 8, n = 2, N = 2, b = 2, B = 2,
+        r = 2, R = 2, q = 1, Q = 1, k = 1, K = 1,
+    }
+    for piece in string.gmatch(boardStr, "%a") do
+        counts[piece] = counts[piece] - 1
+    end
+    return counts
+end
+
 -- the board turned 180 degrees, i.e. as seen from black's side
 function Board.rotate(boardStr)
     local rows = {}

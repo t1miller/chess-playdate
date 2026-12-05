@@ -61,8 +61,8 @@ end
 
 -- save the current screen as <outDir>/<name>.png (Simulator only)
 function SimTest.screenshot(name)
-    -- let the sprite system draw the latest state first
-    SimTest.waitFrames(2)
+    -- let piece animations (200 ms) finish and the sprites redraw first
+    SimTest.waitFrames(15)
     if SimTest.outDir and playdate.simulator then
         playdate.simulator.writeToFile(gfx.getDisplayImage(), SimTest.outDir .. "/" .. name .. ".png")
     end

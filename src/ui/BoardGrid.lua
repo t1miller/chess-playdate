@@ -20,8 +20,6 @@ local BOARD_SQUARES_Z <const> = -980
 local CLICKED_SQUARE_Z <const> = -970
 local PIECE_IMAGE_Z <const> = -960
 local SELECT_SQUARE_Z <const> = -965
-local SAVE_ORIENTATION_ABSOLUTE <const> = "absolute"
-
 -- Screen coordinates: row 1..8 top to bottom, column 1..8 left to right.
 -- Boards and moves from ChessGame are absolute (white at the bottom); when
 -- the user plays black the board is shown rotated 180 degrees. All
@@ -51,10 +49,10 @@ function BoardGrid:init(isUserWhite)
 	}
 	self.rankAndFileSprites = {}
 	self.buttonTimer = nil
-	self.isReverseDirection = false
-	self.boardList = {}
-	self.boardListIdx = 0
-	self.moveList  = {}
+	-- the board string being shown (absolute, see game/Board.lua), nil until a game loads
+	self.board = nil
+	-- screen x, y the next changed piece animates from, while showPosition draws
+	self.animateFromXY = nil
 	self.availableMoves = {}
 	self.availableMovesSprites = {}
 	self.animationDoneCallback = nil
@@ -100,77 +98,39 @@ function BoardGrid:screenToSquare(row, col)
 	end
 end
 
--- move = {fromFile, fromRank, toFile, toRank}; stored in screen
--- coordinates {fromRow, fromCol, toRow, toCol} for the move animation
-function BoardGrid:addMove(move, callback)
-	printDebug("BoardGrid: move added to the list",DEBUG)
-	local fromRow, fromCol = self:squareToScreen(move.fromFile, move.fromRank)
-	local toRow, toCol = self:squareToScreen(move.toFile, move.toRank)
-	table.insert(self.moveList, {fromRow, fromCol, toRow, toCol})
-	self.animationDoneCallback = callback
-end
-
-function BoardGrid:addBoard(newBoard)
-	table.insert(self.boardList, newBoard)
-	self.boardListIdx += 1
+-- Show a board. With a move, the piece that changed animates along it
+-- (backwards when reverse is true, e.g. when stepping back through
+-- history) and onAnimationDone is called when it lands.
+-- move = {fromFile, fromRank, toFile, toRank}
+function BoardGrid:showPosition(board, move, reverse, onAnimationDone)
+	self.board = board
+	self.animateFromXY = nil
+	self.animationDoneCallback = nil
+	if move then
+		local file, rank = move.fromFile, move.fromRank
+		if reverse then
+			file, rank = move.toFile, move.toRank
+		end
+		self.animateFromXY = { self:calculateXYfromRowCol(self:squareToScreen(file, rank)) }
+		self.animationDoneCallback = onAnimationDone
+	end
 	self:drawBoardGrid()
-end
-
-function BoardGrid:removeBoard()
-	if self.boardListIdx <= 1 then
-		return
-	end
-	self.isReverseDirection = true
-	self.boardListIdx -= 1
-	table.remove(self.boardList)
-	-- the movelist needs the old move to do the animation
-	-- after done drawing the move can be removed
-	self:drawBoardGrid()
-	table.remove(self.moveList)
-end
-
-function BoardGrid:setBoardToActivePos()
-	if self.boardListIdx == #self.boardList then
-		return
-	end
-
-	self.boardListIdx = #self.boardList
-	self:drawBoardGrid()
-end
-
-function BoardGrid:getVisibleBoard()
-	if self.boardListIdx == 0 then
-		return nil
-	end
-	return self.boardList[self.boardListIdx]
-end
-
-function BoardGrid:previousPosition()
-	printDebug("BaordGrid: previous positon idx="..self.boardListIdx, DEBUG)
-	if self.boardListIdx > 1 then
-		self.boardListIdx -= 1
-		self.isReverseDirection = true
-		self:drawBoardGrid()
-	end
-end
-
-function BoardGrid:nextPosition()
-	printDebug("BaordGrid: next positon idx="..self.boardListIdx, DEBUG)
-	if self.boardListIdx < #self.boardList then
-		self.boardListIdx += 1
-		self.isReverseDirection = false
-		self:drawBoardGrid()
-	end
+	self.animateFromXY = nil
 end
 
 function BoardGrid:isLightSquare(row, col)
 	return (row + col) % 2 == 0
 end
 
+-- the board being shown (absolute board string), or nil while loading
+function BoardGrid:getBoard()
+	return self.board
+end
+
 -- piece at a screen row, column of the visible board
 function BoardGrid:getPieceAt(row, col)
 	local file, rank = self:screenToSquare(row, col)
-	return Board.pieceAt(self.boardList[self.boardListIdx], file, rank)
+	return Board.pieceAt(self.board, file, rank)
 end
 
 -- returns the previously and currently clicked square names, e.g. "e2", "e4"
@@ -275,13 +235,9 @@ function BoardGrid:drawCell(section, row, column, selected, x, y, width, height)
 		selfself:drawClickedCell(row, column, x, y)
 	end
 
-	-- draw piece image
-	if selfself.boardListIdx ~= 0 then
-		-- if boardListIdx == 0, theres no board to draw yet
-		-- this happens when the game is loading and the user
-		-- starts clicking buttons
+	-- draw piece image; there's no board yet while the game is loading
+	if selfself.board ~= nil then
 		selfself:drawPieceSprite(row, column)
-		return
 	end
 end
 
@@ -299,11 +255,8 @@ function BoardGrid:clearRankAndFiles()
 	self.rankAndFileSprites = {}
 end
 
--- clear saved boards and tiles clicked
+-- forget the clicked squares and move hints
 function BoardGrid:clear()
-	self.boardList = {}
-	self.boardListIdx = 0
-	self.moveList = {}
 	self.clicked = {
 		{ -1, -1, "", "" },
 		{ -1, -1, "", "" }
@@ -346,7 +299,7 @@ end
 function BoardGrid:drawAvailableMoves(row, col)
 	-- sunfish works on the board as shown on screen, with the user's
 	-- pieces moving up, and returns screen rows and columns
-	local board = self.boardList[self.boardListIdx]
+	local board = self.board
 	local screenBoard = iif(self.isUserWhite, board, Board.rotate(board))
 	local screenSquare = Board.squareName(col, 9 - row)
 	self.availableMoves = getMoveOptions(self.isUserWhite, screenSquare, screenBoard)
@@ -476,58 +429,17 @@ function BoardGrid:drawPieceSprite(r, c)
 	self.piecesSprites[r][c] = {Piece(0, 0, PIECE_IMAGE_Z, pieceChar), pieceChar}
 	local newX, newY = self:calculateXYfromRowCol(r, c)
 
-	-- this is a new game, draw all the pieces w/out animation
-	if #self.moveList == 0 then
+	-- no move to animate (new game, d-pad redraw): just place the piece
+	if self.animateFromXY == nil then
 		self.piecesSprites[r][c][1]:moveTo(newX, newY)
 		return
 	end
 
-	local oldX, oldY = self:calculatePieceOldXY()
+	local oldX, oldY = self.animateFromXY[1], self.animateFromXY[2]
 	self.piecesSprites[r][c][1]:animate(oldX, oldY, newX, newY, self.animationDoneCallback)
 	self.animationDoneCallback = nil
 end
 
-function BoardGrid:calculatePieceOldXY()
-	local oldRow, oldColumn = 0,0
-	if self.isReverseDirection == false and self.moveList[self.boardListIdx-1] then
-		oldRow = self.moveList[self.boardListIdx-1][1]
-		oldColumn = self.moveList[self.boardListIdx-1][2]
-	elseif self.moveList[self.boardListIdx] then
-		oldRow = self.moveList[self.boardListIdx][3]
-		oldColumn = self.moveList[self.boardListIdx][4]
-	end
-	self.isReverseDirection = false
-	return self:calculateXYfromRowCol(oldRow, oldColumn)
-end
-
 function BoardGrid:calculateXYfromRowCol(r,c)
 	return 18 + (c-1)*27, 4 + (r-1)*27
-end
-
-function BoardGrid:removePieceSprite(r, c)
-	if self.piecesSprites[r][c][1] ~= nil then
-		self.piecesSprites[r][c][1]:remove()
-	end
-end
-
-function BoardGrid:toSavedTable()
-	return {
-		boardList = self.boardList,
-		boardListIdx = #self.boardList,
-		moveList = self.moveList,
-		orientation = SAVE_ORIENTATION_ABSOLUTE,
-	}
-end
-
-function BoardGrid:initFromSavedTable(data)
-	self.boardList = data["boardList"]
-	-- older saves stored boards as shown on screen (rotated when playing black)
-	if data["orientation"] ~= SAVE_ORIENTATION_ABSOLUTE and not self.isUserWhite then
-		for i = 1, #self.boardList do
-			self.boardList[i] = Board.rotate(self.boardList[i])
-		end
-	end
-	self.boardListIdx = data["boardListIdx"]
-	self.moveList = data["moveList"]
-	self:drawBoardGrid()
 end

@@ -10,6 +10,9 @@
 # 3. The tests write results.json to the Simulator's data folder, save
 #    screenshots to the output dir, and quit the Simulator.
 # 4. Prints a report; exits non-zero on failure, crash or timeout.
+#
+# SIM_TEST_SRC=<dir> tests a different source folder instead of src/
+# (e.g. a scratch copy with a deliberate bug, to check a test catches it).
 set -u
 cd "$(dirname "$0")/.." || exit 1
 REPO=$(pwd)
@@ -27,7 +30,7 @@ mkdir -p "$OUT_DIR"
 OUT_DIR=$(cd "$OUT_DIR" && pwd)
 
 # assemble the test build
-cp -R src "$WORK/src"
+cp -R "${SIM_TEST_SRC:-src}" "$WORK/src"
 cp tests/sim/main.lua "$WORK/src/main.lua"
 mkdir -p "$WORK/src/simtests"
 for f in tests/sim/*.lua; do
