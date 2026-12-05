@@ -18,6 +18,7 @@ desktop Lua as well as on the Playdate.
 | `Numbfish.lua` | Port of `numbfish.py`: board, move generation, evaluation, search |
 | `NumbfishNotation.lua` | FEN and coordinate notation (port of parts of `tools.py`) |
 | `NumbfishGame.lua` | Chess rules on top: legal moves, check, mate, stalemate, draws, under-promotion, SAN, undo, saving |
+| `NumbfishBook.lua` | Polyglot opening book reader (`books/Perfect2021.bin`, from numbfish) |
 
 On the Playdate, `import` the files in that order; elsewhere use `dofile`.
 They define the global table `Numbfish`.
@@ -50,6 +51,11 @@ From the repository root:
 - `lua tests/unit/NumbfishRules_test.lua` checks the rules against
   python-chess: perft counts, thousands of plies of random games, and
   hand-written cases. Reference data: `tests/tools/rules_reference.py`.
+- `lua tests/unit/NumbfishBook_test.lua` checks book keys and moves against
+  python-chess. Reference data: `tests/tools/book_reference.py`.
+- `tests/sim/Numbfish_simtest.lua` runs the same checks inside the Playdate
+  Simulator, whose Lua uses 32-bit numbers (book keys are handled as two
+  32-bit halves for this reason).
 
 ## License
 

@@ -36,9 +36,17 @@ mkdir -p "$WORK/src/simtests"
 for f in tests/sim/*.lua; do
     [ "$(basename "$f")" = "main.lua" ] || cp "$f" "$WORK/src/simtests/"
 done
+# reference data: tests/fixtures/x.lua returns a table; on the Playdate it
+# becomes SIM_FIXTURES["x"] (import doesn't pass return values back)
+mkdir -p "$WORK/src/simtests/fixtures"
+for f in tests/fixtures/*.lua; do
+    name=$(basename "$f" .lua)
+    { echo "SIM_FIXTURES = SIM_FIXTURES or {}"; sed "s/^return /SIM_FIXTURES[\"$name\"] = /" "$f"; } > "$WORK/src/simtests/fixtures/$name.lua"
+done
 sed -i '' -e "s/^bundleID=.*/bundleID=$BUNDLE_ID/" -e "s/^name=.*/name=Chess Tests/" "$WORK/src/pdxinfo"
 
-if ! "$PDC" -k "$WORK/src" "$WORK/ChessTests.pdx" > "$WORK/pdc.log" 2>&1; then
+# no -k: data files like the opening book must be copied into the build
+if ! "$PDC" "$WORK/src" "$WORK/ChessTests.pdx" > "$WORK/pdc.log" 2>&1; then
     echo "BUILD FAILED"
     cat "$WORK/pdc.log"
     exit 1

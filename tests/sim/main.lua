@@ -11,6 +11,7 @@ import "CoreLibs/sprites"
 import "simtests/SimTest"
 import "simtests/ChessGame_simtest"
 import "simtests/App_simtest"
+import "simtests/Numbfish_simtest"
 
 local frameTimer <const> = playdate.frameTimer
 local timer <const> = playdate.timer
