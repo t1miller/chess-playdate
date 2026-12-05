@@ -225,7 +225,7 @@ end)
 -- menu, and expect the computer to answer at that level
 SimTest.add("app: computer replies at level 4 after a new game as white", function()
     startAppGame(true)
-    vm.chessGame:setDifficulty({ 2, 5 })   -- level 4
+    vm.chessGame:setDifficulty(assert(Levels.get("level 4")))
     vm:newGame(true, false)
     waitForGameReady()
     userMove("e2", "e4")
@@ -236,7 +236,7 @@ end)
 
 SimTest.add("app: computer opens at level 6 as white when the user plays black", function()
     startAppGame(true)
-    vm.chessGame:setDifficulty({ 8, 64 })  -- level 6
+    vm.chessGame:setDifficulty(assert(Levels.get("level 6")))
     vm:newGame(false, false)
     waitForGameReady()
     waitForComputerReply()
@@ -244,7 +244,7 @@ SimTest.add("app: computer opens at level 6 as white when the user plays black",
     userMove("e7", "e5")
     waitForComputerReply()
     SimTest.expectEq(vm.history:length(), 3, "computer answered e5")
-    vm.chessGame:setDifficulty({ 1, 1 })
+    vm.chessGame:setDifficulty(assert(Levels.get("level 1")))
 end)
 
 local function runDebugAction(label)
@@ -465,12 +465,15 @@ SimTest.add("app: the new game dialog offers the computer or two players", funct
     -- second choice: two players
     local dialog = vm:showNewGameDialog()
     dialog:choose(2)
+    -- then the game type: no clock
+    vm.lastChoiceDialog:choose(1)
     waitForGameReady()
     SimTest.expect(vm.twoPlayer, "two players chosen")
     SimTest.expect(not dialog:isShowing(), "dialog closed")
     -- first choice: the computer, then B: play black
     local computerDialog = vm:showNewGameDialog()
     computerDialog:choose(1)
+    vm.lastChoiceDialog:choose(1)
     local sideDialog = assert(vm.lastDialog, "side dialog shown")
     SimTest.expect(sideDialog:isShowing(), "asks which side")
     sideDialog.dialogBoxInputHandler.BButtonDown()
@@ -648,4 +651,221 @@ SimTest.add("app: an online game is played through the lobby", function()
     SimTest.expectEq(vm.history:length(), 2, "the saved game is back")
     SimTest.expect(vm.isUserWhite, "playing white again")
     SimTest.expectEq(vm.online.mode, "off", "no more polling")
+end)
+
+-- ---------- timed games
+
+-- a game against the computer with a clock ("bullet", "blitz", ...)
+local function startTimedGame(key, isUserWhite)
+    startAppGame(isUserWhite)
+    vm:setTimeControl(key)
+    vm:startComputerGame(isUserWhite)
+    waitForGameReady()
+end
+
+-- back to untimed games for the tests after
+local function endTimedGames()
+    vm:setTimeControl("none")
+    vm:newGame(true, false)
+    waitForGameReady()
+end
+
+SimTest.add("app: new game asks for the game type, then the side", function()
+    startAppGame(true)
+    vm:showNewGameDialog():choose(1)
+    local typeDialog = assert(vm.lastChoiceDialog)
+    SimTest.expect(typeDialog:isShowing(), "game type asked")
+    SimTest.expectEq(#typeDialog.choices, 5, "no clock and four time controls")
+    SimTest.expectEq(typeDialog.choices[2].label, "Bullet", "bullet")
+    SimTest.expectEq(typeDialog.choices[5].label, "Classical", "classical")
+    typeDialog.selected = 3
+    typeDialog:markDirty()
+    SimTest.waitFrames(2)
+    SimTest.screenshot("30_game_type")
+    vm.lastDialog = nil
+    typeDialog:choose(3)
+    local sideDialog = assert(vm.lastDialog, "side dialog shown")
+    sideDialog.dialogBoxInputHandler.AButtonDown()
+    waitForGameReady()
+    SimTest.expect(vm.clock ~= nil and vm.clock.control.key == "blitz", "a blitz game")
+    SimTest.expect(isShown(vm.clockPanel), "clocks shown")
+    SimTest.expectEq(vm.settings:get(SettingKeys.timeControl), "blitz", "remembered")
+
+    -- next time the list starts on the last choice; B goes back
+    vm:showNewGameDialog():choose(1)
+    local typeAgain = assert(vm.lastChoiceDialog)
+    SimTest.expectEq(typeAgain.selected, 3, "blitz preselected")
+    typeAgain:back()
+    SimTest.expect(not typeAgain:isShowing(), "B closed it")
+    local back = assert(vm.lastChoiceDialog)
+    SimTest.expect(back ~= typeAgain and back:isShowing() and back.title == "New Game", "back to the new game list")
+    back:dismiss()
+
+    -- no clock
+    vm:showNewGameDialog():choose(1)
+    vm.lastChoiceDialog:choose(1)
+    vm.lastDialog.dialogBoxInputHandler.AButtonDown()
+    waitForGameReady()
+    SimTest.expect(vm.clock == nil, "untimed")
+    SimTest.expect(not isShown(vm.clockPanel), "no clocks")
+end)
+
+SimTest.add("app: a timed game runs the clocks from the second move", function()
+    startTimedGame("blitz", true)
+    SimTest.expect(isShown(vm.clockPanel), "clocks shown")
+    SimTest.expectEq(vm.clock:timeLeft("white"), 300000, "five minutes")
+    SimTest.expect(not vm.clock:isRunning(), "not running before the first moves")
+
+    userMove("e2", "e4")
+    waitForComputerReply()
+    SimTest.expect(vm.clock:isRunning(), "running once both have moved")
+    SimTest.expectEq(vm.clock.sideToMove, "white", "white's clock")
+    SimTest.expectEq(vm.clock:timeLeft("black"), 300000, "black's first move was free")
+    SimTest.waitFrames(40)
+    local left = vm.clock:timeLeft("white")
+    SimTest.expect(left < 300000 and left > 280000, "white's time going down: " .. left)
+    SimTest.screenshot("31_timed_game")
+
+    userMove("d2", "d4")
+    SimTest.expect(vm.clock:timeLeft("white") > left, "increment added: " .. vm.clock:timeLeft("white"))
+    waitForComputerReply()
+    local limit = vm.chessGame.moveTimeLimit
+    SimTest.expect(limit ~= nil and limit > 0 and limit < 13, "computer's thinking fits its clock: " .. tostring(limit))
+
+    local moves = vm.history:length()
+    vm:undoMove()
+    SimTest.expectEq(vm.history:length(), moves, "no takebacks")
+
+    -- stopped while the lobby is up
+    vm.lobby:show()
+    SimTest.waitFrames(2)
+    SimTest.expect(not vm.clock:isRunning(), "stopped behind the lobby")
+    vm.lobby:hide()
+    vm.online:setMode("off")
+    SimTest.waitFrames(2)
+    SimTest.expect(vm.clock:isRunning(), "running again")
+
+    -- saved and loaded with the game
+    vm:saveGame()
+    local whiteLeft = vm.clock:timeLeft("white")
+    vm.gameSave = GameSave()
+    SimTest.expect(vm:loadPrevGame(), "loaded")
+    SimTest.expect(vm.clock ~= nil and vm.clock.control.key == "blitz", "clock loaded")
+    SimTest.expect(math.abs(vm.clock:timeLeft("white") - whiteLeft) < 300, "time left kept")
+    endTimedGames()
+end)
+
+SimTest.add("app: running out of time loses the game", function()
+    startTimedGame("bullet", true)
+    userMove("e2", "e4")
+    waitForComputerReply()
+    vm.clock:pause()
+    vm.clock.remaining.white = 400
+    SimTest.waitUntil(function() return vm.chessGame:isGameOver() end, 5, "white's time to run out")
+    SimTest.expectEq(vm.chessGame:getStatus(), GAME_STATUS.USER_OUT_OF_TIME, "lost on time")
+    SimTest.expect(vm.endGameDialog ~= nil and vm.endGameDialog:isShowing(), "result shown")
+    SimTest.expectEq(vm.endGameDialog.title, "Out of time", "dialog title")
+    SimTest.expectEq(vm.clock:timeLeft("white"), 0, "white at zero")
+    SimTest.expect(not vm.clock:isRunning(), "clocks stopped")
+    SimTest.screenshot("32_out_of_time")
+    vm.endGameDialog:dismiss()
+    userMove("d2", "d4")
+    SimTest.expectEq(vm.history:length(), 2, "no moves after")
+    endTimedGames()
+end)
+
+SimTest.add("app: the computer loses on time if its clock runs out while it thinks", function()
+    startTimedGame("bullet", true)
+    local before = { seconds = vm.chessGame.thinkSeconds, depth = vm.chessGame.maxDepth, nodes = vm.chessGame.maxNodes }
+    vm.chessGame:setDifficulty({ seconds = 8, depth = 64 })
+    -- a middlegame (out of the book) with the clocks going, black to move
+    vm.clock.ply = 30
+    vm.clock.sideToMove = "black"
+    vm:loadPosition("2r2rk1/1b2qppp/p3pn2/1p6/3N4/P1N1P3/1P2QPPP/2R2RK1 b - - 0 18")
+    SimTest.waitUntil(function() return vm.chessGame:isComputerThinking() end, 5, "computer to think")
+    vm.clock:pause()
+    vm.clock.remaining.black = 300
+    SimTest.waitUntil(function() return vm.chessGame:isGameOver() end, 5, "black's time to run out")
+    SimTest.expectEq(vm.chessGame:getStatus(), GAME_STATUS.COMPUTER_OUT_OF_TIME, "computer lost on time")
+    SimTest.expect(not vm.chessGame:isComputerThinking(), "stopped thinking")
+    SimTest.waitFrames(30)
+    SimTest.expectEq(vm.history:length(), 0, "and played no move")
+    SimTest.expectEq(vm.endGameDialog and vm.endGameDialog.title, "You won!", "dialog title")
+    vm.endGameDialog:dismiss()
+    vm.chessGame:setDifficulty(before)
+    endTimedGames()
+end)
+
+SimTest.add("app: two players on the clock; a lone king can't win on time", function()
+    startAppGame(true)
+    vm:setTimeControl("blitz")
+    vm:startTwoPlayerGame()
+    waitForGameReady()
+    SimTest.expect(vm.clock ~= nil, "two-player game with clocks")
+
+    -- black to move runs out; white has a queen: white wins
+    vm.clock.ply = 40
+    vm.clock.sideToMove = "black"
+    vm:loadPosition("8/8/8/4k3/8/8/4K3/4Q3 b - - 0 50")
+    vm.clock:pause()
+    vm.clock.remaining.black = 200
+    SimTest.waitUntil(function() return vm.chessGame:isGameOver() end, 5, "black's time to run out")
+    SimTest.expectEq(vm.chessGame:getStatus(), GAME_STATUS.BLACK_OUT_OF_TIME, "black lost on time")
+    SimTest.expectEq(vm.endGameDialog and vm.endGameDialog.description, "White won", "white won")
+    vm.endGameDialog:dismiss()
+
+    -- white to move runs out, but black has only a king: a draw
+    vm:newGame(true, false)
+    waitForGameReady()
+    vm.clock.ply = 40
+    vm.clock.sideToMove = "white"
+    vm:loadPosition("8/8/8/4k3/8/8/4K3/4Q3 w - - 0 50")
+    vm.clock:pause()
+    vm.clock.remaining.white = 200
+    SimTest.waitUntil(function() return vm.chessGame:isGameOver() end, 5, "white's time to run out")
+    SimTest.expectEq(vm.chessGame:getStatus(), GAME_STATUS.DRAW_OUT_OF_TIME, "draw: black can't mate")
+    SimTest.screenshot("33_draw_on_time")
+    vm.endGameDialog:dismiss()
+
+    vm.twoPlayer = false
+    vm.settings:set(SettingKeys.twoPlayer, false)
+    endTimedGames()
+end)
+
+SimTest.add("app: About shows how strong each level is", function()
+    startAppGame(true)
+    local dialog = vm:showNewGameDialog()
+    SimTest.expectEq(dialog.choices[#dialog.choices].label, "About", "last choice")
+    dialog:choose(#dialog.choices)
+    SimTest.expect(vm.about:isShowing(), "about shown")
+    SimTest.waitFrames(2)
+    SimTest.screenshot("34_about")
+    SimTest.expect(vm.about:maxScroll() > 0, "more than a screen of text")
+    vm.about:scrollBy(200)
+    SimTest.waitFrames(2)
+    SimTest.screenshot("35_about_middle")
+    vm.about:scrollBy(10000)
+    SimTest.expectEq(vm.about.scroll, vm.about:maxScroll(), "scrolls to the end")
+    SimTest.waitFrames(2)
+    SimTest.screenshot("36_about_end")
+    vm.about.inputHandler.BButtonDown()
+    SimTest.expect(not vm.about:isShowing(), "B closed it")
+    local back = assert(vm.lastChoiceDialog)
+    SimTest.expect(back:isShowing() and back.title == "New Game", "back to the new game list")
+    back:dismiss()
+end)
+
+SimTest.add("app: levels 4-6 stop after their number of positions", function()
+    startAppGame(true)
+    local level = assert(Levels.get("level 4"))
+    vm.chessGame:setDifficulty(level)
+    -- a middlegame, out of the book, computer (black) to move
+    vm:loadPosition("2r2rk1/1b2qppp/p3pn2/1p6/3N4/P1N1P3/1P2QPPP/2R2RK1 b - - 0 18")
+    waitForComputerReply()
+    local s = assert(vm.chessGame.lastSearch)
+    SimTest.expectEq(s.source, "engine", "searched")
+    -- the limit is checked every 16 positions
+    SimTest.expect(s.nodes ~= nil and s.nodes >= level.nodes and s.nodes < level.nodes + 64,
+        ("stopped at %s positions"):format(tostring(s.nodes)))
+    vm.chessGame:setDifficulty(assert(Levels.get("level 1")))
 end)

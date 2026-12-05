@@ -51,6 +51,10 @@ function playGameStartSound()
     playSound(SOUND_NAMES.GAME_START)
 end
 
+function playGameEndSound()
+    playSound(SOUND_NAMES.GAME_END)
+end
+
 -- play the sound for whatever the last action in the game did
 ---@param chessGame ChessGame
 function playSoundForGame(chessGame)

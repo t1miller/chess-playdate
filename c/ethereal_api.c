@@ -33,8 +33,19 @@ static Thread *threads = NULL;
 static int sliceMs = 0;
 static double sliceStart = 0;
 
+// 0 = no limit (see ethereal_set_node_limit)
+static uint64_t nodeLimit = 0;
+
+void ethereal_set_node_limit(uint64_t nodes) {
+    nodeLimit = nodes;
+}
+
 // called by the search every 16 nodes (see c/ethereal/search.c)
 void etherealPlatformPoll(void) {
+    if (nodeLimit > 0 && threads != NULL && threads->nodes >= nodeLimit) {
+        // like running out of time: the search keeps its last full iteration
+        ABORT_SIGNAL = 1;
+    }
     if (sliceMs > 0 && engine_task_inside() && getRealTime() - sliceStart >= sliceMs) {
         engine_task_yield();
         // resumed: ethereal_search_step() set a new slice

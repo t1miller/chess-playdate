@@ -2,7 +2,8 @@ import 'helper/Utils'
 
 GAME_SAVE_KEYS = {
     History = "saved data for game history",
-    ChessGame = "saved data for chessgame"
+    ChessGame = "saved data for chessgame",
+    Clock = "saved clocks",
 }
 
 local store <const> = playdate.datastore

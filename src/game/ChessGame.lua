@@ -57,6 +57,11 @@ GAME_STATUS = {
     OPPONENT_TIMED_OUT = "OPPONENT_TIMED_OUT",
     YOU_TIMED_OUT = "YOU_TIMED_OUT",
     DRAW_AGREED = "DRAW_AGREED",
+    USER_OUT_OF_TIME = "USER_OUT_OF_TIME",          -- timed games
+    COMPUTER_OUT_OF_TIME = "COMPUTER_OUT_OF_TIME",
+    WHITE_OUT_OF_TIME = "WHITE_OUT_OF_TIME",        -- timed two-player games
+    BLACK_OUT_OF_TIME = "BLACK_OUT_OF_TIME",
+    DRAW_OUT_OF_TIME = "DRAW_OUT_OF_TIME",          -- out of time, but the other side couldn't mate
     RESIGN = "RESIGN",
     DRAW = "DRAW",
     DRAW_BY_REPETITION = "DRAW_BY_REPETITION",
@@ -75,6 +80,11 @@ local GAME_OVER_STATUSES <const> = {
     [GAME_STATUS.OPPONENT_TIMED_OUT] = true,
     [GAME_STATUS.YOU_TIMED_OUT] = true,
     [GAME_STATUS.DRAW_AGREED] = true,
+    [GAME_STATUS.USER_OUT_OF_TIME] = true,
+    [GAME_STATUS.COMPUTER_OUT_OF_TIME] = true,
+    [GAME_STATUS.WHITE_OUT_OF_TIME] = true,
+    [GAME_STATUS.BLACK_OUT_OF_TIME] = true,
+    [GAME_STATUS.DRAW_OUT_OF_TIME] = true,
     [GAME_STATUS.RESIGN] = true,
     [GAME_STATUS.DRAW] = true,
     [GAME_STATUS.DRAW_BY_REPETITION] = true,
@@ -124,20 +134,20 @@ end
 ---@field ms integer?
 ---@field slices integer?
 
----{thinking seconds, max depth, description}; see ChessViewModel's levels.
----@alias Difficulty [number, integer, string?]
 
 ---@class SavedChessGame
 ---@field version integer
 ---@field isUserWhite boolean?
 ---@field twoPlayer boolean?
+---@field outOfTime ClockSide?
 ---@field game SavedNumbfishGame
 
 ---@class ChessGame
 ---@field game NumbfishGame the rules and the moves so far
 ---@field book NumbfishBook? the opening book, if it loaded
----@field thinkSeconds number
----@field maxDepth integer
+---@field thinkSeconds number the level's thinking time cap
+---@field maxDepth integer the level's depth limit
+---@field maxNodes integer the level's limit on positions searched (0: none)
 ---@field isUserWhite boolean?
 ---@field twoPlayer boolean pass and play: both sides are people, no computer
 ---@field remote boolean online: the other side is a person on another Playdate
@@ -157,6 +167,8 @@ end
 ---@field thinkingSince integer? when the current thinking started (ms)
 ---@field gameLoading boolean
 ---@field timer _Timer?
+---@field outOfTime ClockSide? timed games: the side whose clock ran out
+---@field moveTimeLimit number? timed games: the most the computer may think about this move (seconds)
 
 class('ChessGame').extends()
 
@@ -165,6 +177,7 @@ function ChessGame:init()
     self.book = loadBook()
     self.thinkSeconds = 2
     self.maxDepth = 4
+    self.maxNodes = 0
     self.twoPlayer = false
     self.remote = false
     self.remotePaused = false
@@ -192,6 +205,7 @@ function ChessGame:resetState(game)
     self.usersMove = nil
     self.computerThinking = false
     self.serverStatus = nil
+    self.outOfTime = nil
     self:refreshStatus()
 end
 
@@ -278,11 +292,12 @@ end
 -- and how it was found.
 ---@param timeLimitMs integer
 ---@param depth integer
+---@param nodes integer? most positions to search (nil or 0: no limit)
 ---@return Uci?
 ---@return LastSearch
-function ChessGame:engineSearch(timeLimitMs, depth)
+function ChessGame:engineSearch(timeLimitMs, depth, nodes)
     local moves = table.concat(self.game.moves, " ")
-    if not ethereal.startSearch(self.game.startFen, moves, timeLimitMs, depth) then
+    if not ethereal.startSearch(self.game.startFen, moves, timeLimitMs, depth, nodes or 0) then
         DebugLog.add("ERROR engine search didn't start (%d moves)", #self.game.moves)
         return nil, { source = "fallback (search didn't start)" }
     end
@@ -315,9 +330,38 @@ function ChessGame:chooseComputerMove()
             return bookMove
         end
     end
-    local move, info = self:engineSearch(math.floor(self.thinkSeconds * 1000), self.maxDepth)
+    local move, info = self:engineSearch(math.floor(self:computerThinkSeconds() * 1000), self.maxDepth, self.maxNodes)
     self.lastSearch = info
     return move or self.game:legalMoves()[1]
+end
+
+-- how long the computer may think about its move: the level's limit, or
+-- less when its clock is short (moveTimeLimit)
+---@return number seconds
+function ChessGame:computerThinkSeconds()
+    local seconds = self.thinkSeconds
+    if self.moveTimeLimit ~= nil then
+        seconds = math.max(0.1, math.min(seconds, self.moveTimeLimit))
+    end
+    return seconds
+end
+
+-- Stop the computer's thinking (or a hint) without playing a move, e.g.
+-- when its time runs out. Its onDone callback isn't called.
+function ChessGame:stopThinking()
+    if not self:isThinking() then return end
+    if self.timer then
+        self.timer:remove()
+        self.timer = nil
+    end
+    if self.hintTimer then
+        self.hintTimer:remove()
+        self.hintTimer = nil
+    end
+    ethereal.cancelSearch()
+    self.computerThinking = false
+    self.hintThinking = false
+    DebugLog.add("thinking stopped")
 end
 
 -- Work out a suggested move for the user (book move, else ~2 s of the
@@ -393,7 +437,7 @@ function ChessGame:moveComputer(onProgressCallback, onDoneCallback)
     else
         self.computerThinking = true
         self.thinkingSince = playdate.getCurrentTimeMilliseconds()
-        DebugLog.add("computer thinking (limit %ss, depth %d)", tostring(self.thinkSeconds), self.maxDepth)
+        DebugLog.add("computer thinking (limit %ss, depth %d, %d nodes)", tostring(self:computerThinkSeconds()), self.maxDepth, self.maxNodes)
         thinking = coroutine.create(function()
             local uci = self:chooseComputerMove()
             local s = self.lastSearch or {}
@@ -403,7 +447,7 @@ function ChessGame:moveComputer(onProgressCallback, onDoneCallback)
             self.computerThinking = false
         end)
     end
-    self.timer = longRunningTask(thinking, self.thinkSeconds, 10, onProgressCallback, onDoneCallback)
+    self.timer = longRunningTask(thinking, self:computerThinkSeconds(), 10, onProgressCallback, onDoneCallback)
 end
 
 -- derive the game status from the rules
@@ -425,6 +469,8 @@ function ChessGame:refreshStatus()
         else
             status = self.game:moveCount() == 0 and GAME_STATUS.NEW_GAME or GAME_STATUS.IN_PROGRESS
         end
+    elseif self.outOfTime ~= nil then
+        status = self:outOfTimeStatus(self.outOfTime)
     elseif s == NF.STATUS.PLAYING then
         status = self.game:moveCount() == 0 and GAME_STATUS.NEW_GAME or GAME_STATUS.IN_PROGRESS
     elseif s == NF.STATUS.CHECKMATE then
@@ -447,6 +493,53 @@ function ChessGame:refreshStatus()
     end
     self.status = status
     printDebug("ChessGame: status = " .. self.status, DEBUG)
+end
+
+-- the result when `side`'s clock runs out: a loss, unless the other side
+-- has too little left to ever checkmate (then a draw)
+---@param side ClockSide
+---@return GameStatus
+function ChessGame:outOfTimeStatus(side)
+    local winner = side == "white" and "black" or "white"
+    if not self:canCheckmate(winner) then
+        return GAME_STATUS.DRAW_OUT_OF_TIME
+    end
+    if self.twoPlayer then
+        return side == "white" and GAME_STATUS.WHITE_OUT_OF_TIME or GAME_STATUS.BLACK_OUT_OF_TIME
+    end
+    local userSide = self.isUserWhite ~= false and "white" or "black"
+    return side == userSide and GAME_STATUS.USER_OUT_OF_TIME or GAME_STATUS.COMPUTER_OUT_OF_TIME
+end
+
+-- whether a side has enough left to checkmate at all: not a lone king, or
+-- a king and a single bishop or knight
+---@param side ClockSide
+---@return boolean
+function ChessGame:canCheckmate(side)
+    local placement = self.game:fen():match("^(%S+)")
+    local minors = 0
+    for piece in placement:gmatch("%a") do
+        local mine = (piece == piece:upper()) == (side == "white")
+        if mine then
+            local p = piece:lower()
+            if p == "p" or p == "r" or p == "q" then
+                return true
+            elseif p == "n" or p == "b" then
+                minors = minors + 1
+            end
+        end
+    end
+    return minors >= 2
+end
+
+-- timed games: `side`'s clock ran out (ignored once the game is over)
+---@param side ClockSide
+function ChessGame:setOutOfTime(side)
+    if self:isGameOver() then return end
+    self:stopThinking()
+    self.outOfTime = side
+    self:refreshStatus()
+    DebugLog.add("%s ran out of time: %s", side, self.status)
 end
 
 ---@return GameStatus
@@ -536,12 +629,15 @@ function ChessGame:isComputerThinking()
     return self.computerThinking
 end
 
--- params = {thinkingSeconds, maxDepth}
----@param params Difficulty
-function ChessGame:setDifficulty(params)
-    self.thinkSeconds = params[1]
-    self.maxDepth = params[2]
-    printDebug("ChessGame: difficulty set: " .. self.thinkSeconds .. " seconds, depth " .. self.maxDepth, DEBUG)
+-- how hard the computer plays (see game/Levels.lua); only depth, nodes and
+-- seconds are used
+---@param level { depth: integer, nodes: integer?, seconds: number }
+function ChessGame:setDifficulty(level)
+    self.thinkSeconds = level.seconds
+    self.maxDepth = level.depth
+    self.maxNodes = level.nodes or 0
+    printDebug(("ChessGame: difficulty set: %s seconds, depth %d, %d nodes"):format(
+        tostring(self.thinkSeconds), self.maxDepth, self.maxNodes), DEBUG)
 end
 
 -- board string with white at the bottom (see game/Board.lua)
@@ -707,6 +803,7 @@ function ChessGame:toSavedTable()
         version = SAVE_VERSION,
         isUserWhite = self.isUserWhite,
         twoPlayer = self.twoPlayer,
+        outOfTime = self.outOfTime,
         game = self.game:toSavedTable(),
     }
 end
@@ -724,5 +821,9 @@ function ChessGame:initFromSavedTable(data)
     end
     self.twoPlayer = data.twoPlayer == true
     self:resetState(game)
+    if data.outOfTime == "white" or data.outOfTime == "black" then
+        self.outOfTime = data.outOfTime
+        self:refreshStatus()
+    end
     return true
 end

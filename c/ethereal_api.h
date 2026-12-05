@@ -60,5 +60,12 @@ int ethereal_search_active(void);
 // illegal move or `out` (outSize bytes) is too small.
 int ethereal_legal_moves(const char *fen, const char *moves, char *out, int outSize);
 
+// Stop searches after about `nodes` positions (checked every 16), keeping
+// the last completed iteration, as a time limit does; 0 for no limit. A
+// search still needs a time or depth limit too. For matching the Playdate's
+// strength on a faster computer, where the same time searches far more
+// (tests/rating).
+void ethereal_set_node_limit(uint64_t nodes);
+
 // Number of legal move sequences of the given depth (for testing).
 uint64_t ethereal_perft(const char *fen, int depth);

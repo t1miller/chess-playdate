@@ -5,7 +5,7 @@ import "game/ChessGame"
 import "game/Board"
 
 local START <const> = "rnbqkbnr\npppppppp\n........\n........\n........\n........\nPPPPPPPP\nRNBQKBNR\n"
-local LEVEL_1 <const> = { 2, 4 } -- {search seconds, depth}
+local LEVEL_1 <const> = { seconds = 2, depth = 4 }
 
 local game = ChessGame()
 
@@ -173,7 +173,7 @@ SimTest.add("engine: computer move comes from Ethereal within the limits", funct
     startNewGame(true)
     -- out of book: a middlegame position
     game:loadFen("r1b2rk1/2q1b1pp/p2ppn2/1p6/3QP3/1BN1B3/PPP3PP/R4RK1 b - - 0 1")
-    game:setDifficulty({ 1, 3 })
+    game:setDifficulty({ seconds = 1, depth = 3 })
     local before = playdate.getCurrentTimeMilliseconds()
     computerMove()
     local ms = playdate.getCurrentTimeMilliseconds() - before

@@ -3,15 +3,19 @@
 //
 //   ethereal.init(hashMegabytes)
 //   ethereal.newGame()
-//   ethereal.bestMove(fen, moves, timeLimitMs, depthLimit)
+//   ethereal.bestMove(fen, moves, timeLimitMs, depthLimit[, nodeLimit])
 //       moves: the game's moves from fen, "e2e4 e7e5 ..." ("" for none)
 //       -> move ("e2e4"), depth, score (centipawns), nodes, elapsedMs
 //       -> nil if there are no legal moves or a move isn't legal
-//   ethereal.startSearch(fen, moves, timeLimitMs, depthLimit) -> true/false
+//   ethereal.startSearch(fen, moves, timeLimitMs, depthLimit[, nodeLimit]) -> true/false
 //   ethereal.stepSearch(sliceMs)
 //       -> false while still thinking (call again next frame)
 //       -> move, depth, score, nodes, elapsedMs when done; nil if it failed
 //   ethereal.cancelSearch()
+//
+// bestMove and startSearch take an optional 5th argument, nodeLimit: stop
+// after searching that many positions, keeping the last full iteration like
+// running out of time (0 or none: no limit).
 //   ethereal.perft(fen, depth) -> number of leaf positions
 //
 // The engine runs on its own stack (c/engine_task.c): the game stack on the
@@ -28,6 +32,14 @@
 static PlaydateAPI *pd = NULL;
 
 static int pushResult(int status, EtherealResult *r);
+
+// the optional nodeLimit argument: every search sets it, so a limit never
+// carries over to the next one
+static void setNodeLimitArg(int arg) {
+    int nodes = pd->lua->getArgCount() >= arg && pd->lua->getArgType(arg, NULL) != kTypeNil
+        ? pd->lua->getArgInt(arg) : 0;
+    ethereal_set_node_limit(nodes > 0 ? (uint64_t) nodes : 0);
+}
 
 // the engine's clock (see c/ethereal/time.c)
 unsigned int etherealPlatformTimeMs(void) {
@@ -53,6 +65,7 @@ static int lua_bestMove(lua_State *L) {
     const char *moves = pd->lua->getArgString(2);
     int timeLimitMs = pd->lua->getArgInt(3);
     int depthLimit = pd->lua->getArgInt(4);
+    setNodeLimitArg(5);
     EtherealResult r;
     int status = fen == NULL ? -1 : ethereal_best_move(fen, moves, timeLimitMs, depthLimit, &r);
     // Lua numbers are 32-bit on the Playdate; node counts fit comfortably
@@ -74,6 +87,7 @@ static int pushResult(int status, EtherealResult *r) {
 
 static int lua_startSearch(lua_State *L) {
     (void) L;
+    setNodeLimitArg(5);
     int ok = ethereal_search_start(pd->lua->getArgString(1), pd->lua->getArgString(2),
         pd->lua->getArgInt(3), pd->lua->getArgInt(4)) == 0;
     pd->lua->pushBool(ok);

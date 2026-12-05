@@ -11,6 +11,10 @@ import 'ui/DebugPanel'
 import 'ui/ChoiceDialog'
 import 'ui/LobbyScreen'
 import 'ui/OnlineStatus'
+import 'ui/ClockPanel'
+import 'game/ChessClock'
+import 'game/Levels'
+import 'ui/AboutScreen'
 import 'online/OnlineConfig'
 import 'online/HttpTransport'
 import 'online/OnlineApi'
@@ -27,17 +31,7 @@ import 'game/Board'
 
 
 local DEBUG <const> = false
--- {max thinking seconds, max search depth (half-moves), description}
--- Measured on a Playdate: Ethereal reaches depth 6 in ~1 s and depth 9 in
--- ~3 s of uninterrupted thinking (less while the screen keeps updating).
-local GAME_DIFFICULTY = {
-    ["level 1"] = { 1, 1, "looks 1 move ahead" },
-    ["level 2"] = { 1, 2, "looks 2 moves ahead" },
-    ["level 3"] = { 2, 3, "looks 3 moves ahead" },
-    ["level 4"] = { 2, 5, "looks 5 moves ahead" },
-    ["level 5"] = { 4, 64, "looks about 8 moves ahead" },
-    ["level 6"] = { 8, 64, "looks about 10 moves ahead" },
-}
+-- the difficulty levels and their measured ratings are in game/Levels.lua
 
 -- the user's piece slides for 200 ms; the computer starts after it lands
 local USER_MOVE_LANDS_MS <const> = 300
@@ -50,7 +44,7 @@ local USER_MOVE_LANDS_MS <const> = 300
 ---Connects the game (ChessGame, GameHistory) to the screen and input.
 ---@class ChessViewModel
 ---@field settings Settings
----@field difficulty string a key of GAME_DIFFICULTY, e.g. "level 4"
+---@field difficulty string a Levels key, e.g. "level 4"
 ---@field isUserWhite boolean the user's side; in two-player games, the side shown at the bottom
 ---@field twoPlayer boolean pass and play: two people, no computer
 ---@field boardGrid BoardGrid
@@ -79,7 +73,11 @@ local USER_MOVE_LANDS_MS <const> = 300
 ---@field onlineView GameView? the online game on the board, as the server last described it
 ---@field offlineNoticeShown boolean "can't reach the server" was shown since the last success
 ---@field lastChoiceDialog ChoiceDialog? the last list dialog opened (tests)
+---@field about AboutScreen how strong the computer is
 ---@field localGameWasWhite boolean? the side the game on this Playdate was played from, while an online game is shown
+---@field timeControlKey string the clock for new games: "none" or a ChessClock.CONTROLS key
+---@field clock ChessClock? the timed game's clocks (nil for untimed and online games)
+---@field clockPanel ClockPanel
 
 class('ChessViewModel').extends()
 
@@ -89,16 +87,21 @@ function ChessViewModel:init()
     self:setupInputHandler()
     -- get settings
     self.settings = Settings({
-        [SettingKeys.difficulty] = "level 1",
-        [SettingKeys.isUserWhite] = true
+        [SettingKeys.difficulty] = Levels.DEFAULT,
+        [SettingKeys.isUserWhite] = true,
+        [SettingKeys.timeControl] = "none",
     })
     self.difficulty = self.settings:get(SettingKeys.difficulty)
-    if GAME_DIFFICULTY[self.difficulty] == nil then
+    if Levels.get(self.difficulty) == nil then
         -- e.g. settings from an older version of the game
-        self.difficulty = "level 1"
+        self.difficulty = Levels.DEFAULT
     end
     self.isUserWhite = self.settings:get(SettingKeys.isUserWhite) ~= false
     self.twoPlayer = self.settings:get(SettingKeys.twoPlayer) == true
+    self.timeControlKey = self.settings:get(SettingKeys.timeControl) or "none"
+    if ChessClock.control(self.timeControlKey) == nil then
+        self.timeControlKey = "none"
+    end
     if self.twoPlayer then
         self.isUserWhite = true   -- white moves first, at the bottom
     end
@@ -109,6 +112,10 @@ function ChessViewModel:init()
     self.moveGrid = MoveGrid(255, 55)
     self.progressBar = ProgressBar(260, 160)
     self.toast = Toast()
+    -- timed games: under the move list (where the progress bar would be,
+    -- so timed games don't show it: the running clock says who's thinking)
+    self.clockPanel = ClockPanel(255, 157, 145, 28)
+    self.clock = nil
 
     -- persisted game, loaded once the engine finishes initializing
     self.gameSave = GameSave()
@@ -118,9 +125,7 @@ function ChessViewModel:init()
 
     -- setup engine
     self.chessGame = ChessGame()
-    self.chessGame:setDifficulty(
-        GAME_DIFFICULTY[self.difficulty]
-    )
+    self.chessGame:setDifficulty(assert(Levels.get(self.difficulty)))
     -- move hints show where the selected piece can legally go
     self.boardGrid:setMoveHintProvider(function(square)
         return self.chessGame:legalTargets(square)
@@ -144,6 +149,7 @@ function ChessViewModel:init()
     self.gameNumber = 0
 
     self:setupOnline()
+    GameLoop.addUpdater(function() self:updateClock() end)
 
     -- safety net: if it's ever the computer's turn and nothing is making it
     -- move, start its turn (and log it, since it means there's a bug)
@@ -167,7 +173,7 @@ end
 ---@return string[]
 function ChessViewModel:debugInfo()
     local game = self.chessGame
-    local level = GAME_DIFFICULTY[self.difficulty]
+    local level = assert(Levels.get(self.difficulty))
     local turn = game:isComputersTurn() and "computer" or "you"
     local thinking = ""
     if game:isComputerThinking() and game.thinkingSince then
@@ -187,8 +193,8 @@ function ChessViewModel:debugInfo()
         self.twoPlayer
             and ("Turn: %s (two players)"):format(game:isWhiteToMove() and "white" or "black")
             or ("Turn: %s (you play %s)%s"):format(turn, self.isUserWhite and "white" or "black", thinking),
-        ("Status: %s  moves: %d  %s: %ss, depth %d"):format(game:getStatus(), game.game:moveCount(),
-            self.difficulty, tostring(level[1]), level[2]),
+        ("Status: %s  moves: %d  %s: depth %d, %d nodes, max %ss"):format(game:getStatus(), game.game:moveCount(),
+            self.difficulty, level.depth, level.nodes, tostring(level.seconds)),
         "Last computer move: " .. last,
         ("FPS: %d  Lua memory: %d KB  viewing move %d of %d"):format(playdate.getFPS(),
             math.floor(collectgarbage("count")), self.history:getViewIndex(), self.history:length()),
@@ -287,6 +293,9 @@ function ChessViewModel:newGame(isUserWhite, gameJustLaunched)
         self:changeColor()
     end
 
+    -- a fresh clock for the chosen time control (a saved game brings its own)
+    self:setClock(ChessClock.control(self.timeControlKey))
+
     self.chessGame:newGame(isUserWhite,
 
         -- onProgressCallback
@@ -351,7 +360,8 @@ end
 
 function ChessViewModel:getComputersMove()
     DebugLog.add("getComputersMove (computer's turn: %s)", tostring(self.chessGame:isComputersTurn()))
-    self.progressBar:show()
+    self.chessGame.moveTimeLimit = self:computerTimeBudget()
+    self:showProgressBar()
     self.chessGame:moveComputer(
         -- onProgressCallback
         function(progress)
@@ -361,6 +371,7 @@ function ChessViewModel:getComputersMove()
 
         -- onDoneCallback
         function()
+            self:clockMoved()
             self.history:viewLatest()
             self:addMoveToHistory(self.chessGame:getComputersMove())
             self.progressBar:hide()
@@ -381,6 +392,7 @@ function ChessViewModel:getUsersMove(from, to)
     if not result then
         return false
     end
+    self:clockMoved()
     self:addMoveToHistory(self.chessGame:getUsersMove())
     if self.chessGame.remote then
         self.online:submitMove(assert(self.chessGame:getLastUci()))
@@ -470,7 +482,7 @@ function ChessViewModel:showHint()
         self:refreshViews()
     end
     local gameNumber = self.gameNumber
-    self.progressBar:show()
+    self:showProgressBar()
     self.chessGame:findHint(function(uci)
         self.progressBar:hide()
         if gameNumber ~= self.gameNumber or uci == nil then return end
@@ -483,6 +495,10 @@ end
 
 -- undo last 2 moves
 function ChessViewModel:undoMove()
+    if self.clock ~= nil then
+        self.toast:show("No takebacks in timed games.", 50)
+        return
+    end
     -- against the computer, take back its reply and the user's move; in a
     -- two-player game, just the last move
     local count = self.twoPlayer and 1 or 2
@@ -523,6 +539,10 @@ function ChessViewModel:loadPrevGame()
     end
     self.history = history
     self.twoPlayer = self.chessGame.twoPlayer
+    -- the clocks as they were when the game was saved (stopped until it's
+    -- ready again); none for an untimed game
+    local clock = ChessClock.fromSavedTable(self.gameSave:get(GAME_SAVE_KEYS.Clock), playdate.getCurrentTimeMilliseconds)
+    self:setClock(clock and clock.control, clock)
     self:refreshViews()
     if self.twoPlayer then
         self:faceSideToMove()
@@ -554,6 +574,7 @@ function ChessViewModel:saveGame()
 
     self.gameSave:put(GAME_SAVE_KEYS.History, self.history:toSavedTable())
     self.gameSave:put(GAME_SAVE_KEYS.ChessGame, self.chessGame:toSavedTable())
+    self.gameSave:put(GAME_SAVE_KEYS.Clock, self.clock and self.clock:toSavedTable() or nil)
     self.gameSave:save()
 end
 
@@ -676,6 +697,7 @@ function ChessViewModel:setupOnline()
     self.onlineStatus = OnlineStatus(255, 159, 140, 48)
     self.onlineView = nil
     self.offlineNoticeShown = false
+    self.about = AboutScreen()
     self.lobby = LobbyScreen(self.online, {
         openGame = function(id) self:openOnlineGame(id) end,
         close = function() self:closeLobby() end,
@@ -769,6 +791,8 @@ function ChessViewModel:showOnlineGame(view, moves)
         self:changeColor()
     end
     self.chessGame:startRemoteGame(white)
+    -- online games are untimed (the game on this Playdate keeps its clock in the save)
+    self:setClock(nil)
     self.history:reset(self.chessGame:getBoard())
     for _, uci in ipairs(moves) do
         local move = self.chessGame:applyRemoteMove(uci)
@@ -947,12 +971,16 @@ end
 function ChessViewModel:setupMenu()
     local menu = playdate.getSystemMenu()
     
-    self.difficultyMenuItem = menu:addOptionsMenuItem("Difficulty", { "level 1", "level 2", "level 3", "level 4", "level 5", "level 6" }, self.difficulty, function(value)
+    self.difficultyMenuItem = menu:addOptionsMenuItem("Difficulty", Levels.keys(), self.difficulty, function(value)
+        local level = Levels.get(value)
+        if level == nil then return end
 
         local difficultyToast = Toast(200,25)
-        difficultyToast:show("Difficulty: "..value.."\nComputer "..GAME_DIFFICULTY[value][3].." and\nspends up to "..GAME_DIFFICULTY[value][1].." seconds thinking.", 180)
+        local search = level.search:gsub("^%l", string.upper)
+        difficultyToast:show(("%s: %s\nRated about %d\n%s\nMore: new game > About"):format(
+            Levels.name(level), level.title, level.rating, search), 180)
 
-        self.chessGame:setDifficulty(GAME_DIFFICULTY[value])
+        self.chessGame:setDifficulty(level)
         self.settings:set(SettingKeys.difficulty, value)
         self.settings:save()
     end)
@@ -1011,12 +1039,59 @@ end
 ---@return ChoiceDialog
 function ChessViewModel:showNewGameDialog()
     local dialog = ChoiceDialog("New Game", {
-        { label = "vs Computer", run = function() self.lastDialog = self:showChooseColorDialog() end },
-        { label = "Two Players", run = function() self:startTwoPlayerGame() end },
+        { label = "vs Computer", run = function()
+            self:showGameTypeDialog(function() self.lastDialog = self:showChooseColorDialog() end)
+        end },
+        { label = "Two Players", run = function()
+            self:showGameTypeDialog(function() self:startTwoPlayerGame() end)
+        end },
         { label = "Online", run = function() self:showLobby() end },
+        { label = "About", detail = "how strong?", run = function() self:showAbout() end },
     })
+    self.lastChoiceDialog = dialog
     dialog:show()
     return dialog
+end
+
+-- how strong the computer is (from the New Game dialog; B goes back to it)
+---@return AboutScreen
+function ChessViewModel:showAbout()
+    self.about:show(function() self:showNewGameDialog() end)
+    return self.about
+end
+
+-- the clock for the game about to start: untimed, or a time control; then
+-- onChosen(). B goes back to the new game dialog.
+---@param onChosen fun()
+---@return ChoiceDialog
+function ChessViewModel:showGameTypeDialog(onChosen)
+    local choices = { { label = "No clock", run = function()
+        self:setTimeControl("none")
+        onChosen()
+    end } }
+    local selected = 1
+    for _, control in ipairs(ChessClock.CONTROLS) do
+        choices[#choices + 1] = { label = control.label, detail = control.detail, run = function()
+            self:setTimeControl(control.key)
+            onChosen()
+        end }
+        if control.key == self.timeControlKey then
+            selected = #choices
+        end
+    end
+    local dialog = ChoiceDialog("Game Type", choices, function() self:showNewGameDialog() end)
+    dialog.selected = selected
+    self.lastChoiceDialog = dialog
+    dialog:show()
+    return dialog
+end
+
+-- the clock for the next new game ("none" or a ChessClock.CONTROLS key), remembered
+---@param key string
+function ChessViewModel:setTimeControl(key)
+    self.timeControlKey = ChessClock.control(key) and key or "none"
+    self.settings:set(SettingKeys.timeControl, self.timeControlKey)
+    self.settings:save()
 end
 
 function ChessViewModel:startTwoPlayerGame()
@@ -1056,3 +1131,83 @@ function ChessViewModel:showChooseColorDialog()
     return chooseColorDialog
 end
 
+-- ---------- clocks (timed games)
+
+-- use these clocks (a new pair for `control` if none given), or none
+---@param control TimeControl?
+---@param clock ChessClock?
+function ChessViewModel:setClock(control, clock)
+    if control == nil then
+        self.clock = nil
+        self.clockPanel:hide()
+        return
+    end
+    self.clock = clock or ChessClock.new(control, playdate.getCurrentTimeMilliseconds)
+    -- stopped until the game is ready (updateClock starts it)
+    self.clock:pause()
+    self.clockPanel:show(self.clock)
+end
+
+-- a move was made on the board: switch clocks
+function ChessViewModel:clockMoved()
+    if self.clock then
+        self.clock:moved()
+    end
+end
+
+-- untimed games show "Thinking..." with a bar while the engine works; in
+-- timed games the clock panel is in its place
+function ChessViewModel:showProgressBar()
+    if self.clock == nil then
+        self.progressBar:show()
+    end
+end
+
+-- the most the computer should think about its move: a slice of its time
+-- left plus most of the increment, so it doesn't lose on time (nil when
+-- its clock isn't running yet, or there's no clock)
+---@return number? seconds
+function ChessViewModel:computerTimeBudget()
+    local clock = self.clock
+    if clock == nil or not clock:started() then
+        return nil
+    end
+    local left = clock:timeLeft(clock.sideToMove) / 1000
+    local budget = left / 30 + clock.control.incrementMs / 1000 * 0.8
+    return math.min(budget, left * 0.4)
+end
+
+-- every frame: run the clock while the game is being played, redraw it,
+-- and end the game when a side runs out of time
+function ChessViewModel:updateClock()
+    local clock = self.clock
+    if clock == nil then return end
+    local game = self.chessGame
+    local playing = self.isGameReady and not game.remote and not game:isGameOver()
+        and not game:isGameLoading() and not self.lobby:isShowing() and not self.about:isShowing()
+    if playing then
+        clock:resume()
+        local side = clock:flagged()
+        if side ~= nil then
+            clock:pause()
+            self.progressBar:hide()
+            self.boardGrid:clearSelection()
+            self.gameNumber += 1    -- drop the computer's pending turn, if any
+            self.computerStartPending = false
+            game:setOutOfTime(side)
+            playGameEndSound()
+            self:showEndGameDialog(game:getStatus())
+        end
+    else
+        clock:pause()
+    end
+    self.clockPanel:refresh()
+end
+
+-- the system menu opened or the device is locking: stop the clock now (it
+-- starts again on the next frame of play)
+function ChessViewModel:onPause()
+    if self.clock then
+        self.clock:pause()
+    end
+end

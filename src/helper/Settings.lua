@@ -4,6 +4,7 @@ SettingKeys = {
 	difficulty = "difficulty",
 	isUserWhite = "isUserWhite",
 	twoPlayer = "twoPlayer",
+	timeControl = "timeControl",
 }
 
 local store = playdate.datastore

@@ -137,6 +137,21 @@ function Dialog:setTitleAndDescription(isUserWhite, status)
     elseif status == GAME_STATUS.YOU_TIMED_OUT then
         self.title = "Out of time"
         self.description = "You didn't move in time"
+    elseif status == GAME_STATUS.USER_OUT_OF_TIME then
+        self.title = "Out of time"
+        self.description = iif(isUserWhite, "Black won", "White won")
+    elseif status == GAME_STATUS.COMPUTER_OUT_OF_TIME then
+        self.title = "You won!"
+        self.description = "Computer out of time"
+    elseif status == GAME_STATUS.WHITE_OUT_OF_TIME then
+        self.title = "Out of time"
+        self.description = "Black won"
+    elseif status == GAME_STATUS.BLACK_OUT_OF_TIME then
+        self.title = "Out of time"
+        self.description = "White won"
+    elseif status == GAME_STATUS.DRAW_OUT_OF_TIME then
+        self.title = "Draw!"
+        self.description = "No mate possible"
     elseif status == GAME_STATUS.DRAW_AGREED then
         self.title = "Draw!"
         self.description = "By agreement"

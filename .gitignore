@@ -13,3 +13,4 @@ ChessBench.pdx
 # online-play server
 server/node_modules/
 server/.wrangler/
+__pycache__/

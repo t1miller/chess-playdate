@@ -21,20 +21,22 @@ function ethereal.newGame() end
 ---@param moves string the game's moves from fen, "e2e4 e7e5" ("" for none)
 ---@param timeLimitMs integer
 ---@param depthLimit integer
+---@param nodeLimit integer? stop after this many positions, keeping the last full iteration (0 or nil: no limit)
 ---@return string? move coordinate notation, e.g. "e2e4", "a7a8q"; nil if no legal move
 ---@return integer depth deepest completed iteration
 ---@return integer score centipawns, from the side to move's view
 ---@return integer nodes
 ---@return integer elapsedMs
-function ethereal.bestMove(fen, moves, timeLimitMs, depthLimit) end
+function ethereal.bestMove(fen, moves, timeLimitMs, depthLimit, nodeLimit) end
 
 ---Start a search that runs a slice at a time (see stepSearch).
 ---@param fen string
 ---@param moves string
 ---@param timeLimitMs integer
 ---@param depthLimit integer
+---@param nodeLimit integer? as for bestMove
 ---@return boolean started false if a search is already running or no limit was given
-function ethereal.startSearch(fen, moves, timeLimitMs, depthLimit) end
+function ethereal.startSearch(fen, moves, timeLimitMs, depthLimit, nodeLimit) end
 
 ---Continue the search for about sliceMs milliseconds.
 ---Returns false while it's still thinking; when done the same values as
