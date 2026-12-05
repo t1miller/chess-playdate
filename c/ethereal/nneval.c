@@ -32,9 +32,9 @@ EGNetwork EGNetworks[NN_EG_COUNT];
 
 static int evaluateRPvRP(EGNetwork *nn, NNCacheEntry *entry, Board *board);
 
-static char *RPvRP_Weights[] = {
-    #include NN_RPvRP_FILE
-};
+// PLAYDATE: precomputed floats instead of text parsed at startup (see
+// tests/tools/gen_ethereal_weights.py and network.c)
+#include "weights/RPvRP.h"
 
 
 void initEndgameNNs() {
@@ -43,10 +43,12 @@ void initEndgameNNs() {
     for (int i = 0; i < NN_EG_COUNT; i++)
         NNCaches[i] = malloc(sizeof(NNCache));
 
-    initEndgameNN(&EGNetworks[NN_RPvRP], RPvRP_Weights, 352);
+    initEndgameNN(&EGNetworks[NN_RPvRP], &RPvRPWeightsInput[0][0], &RPvRPWeightsHidden[0][0], 352);
 }
 
-void initEndgameNN(EGNetwork *nn, char *weights[], int inputs) {
+// PLAYDATE: input[NN_EG_NEURONS][inputs + 1] (weights then bias per neuron),
+// hidden[NN_EG_NEURONS + 1] (weights then bias)
+void initEndgameNN(EGNetwork *nn, const float *input, const float *hidden, int inputs) {
 
     // Enough space for the weights and the row ptrs
     nn->inputWeights = malloc(
@@ -62,25 +64,16 @@ void initEndgameNN(EGNetwork *nn, char *weights[], int inputs) {
     // Init the weights for the the Input Layer
 
     for (int i = 0; i < NN_EG_NEURONS; i++) {
-
-        char line[strlen(weights[i]) + 1];
-        strcpy(line, weights[i]);
-        strtok(line, " ");
-
         for (int j = 0; j < inputs; j++)
-            nn->inputWeights[i][j] = atof(strtok(NULL, " "));
-        nn->inputBiases[i] = atof(strtok(NULL, " "));
+            nn->inputWeights[i][j] = input[i * (inputs + 1) + j];
+        nn->inputBiases[i] = input[i * (inputs + 1) + inputs];
     }
 
     // Init the weights for the Hidden Layer
 
-    char line[strlen(weights[NN_EG_NEURONS]) + 1];
-    strcpy(line, weights[NN_EG_NEURONS]);
-    strtok(line, " ");
-
     for (int i = 0; i < NN_EG_NEURONS; i++)
-        nn->layer1Weights[i] = atof(strtok(NULL, " "));
-    nn->layer1Bias = atof(strtok(NULL, " "));
+        nn->layer1Weights[i] = hidden[i];
+    nn->layer1Bias = hidden[NN_EG_NEURONS];
 }
 
 int evaluateEndgames(Board *board) {

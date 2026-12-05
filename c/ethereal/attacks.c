@@ -30,12 +30,27 @@
 
 ALIGN64 uint64_t PawnAttacks[COLOUR_NB][SQUARE_NB];
 ALIGN64 uint64_t KnightAttacks[SQUARE_NB];
+ALIGN64 uint64_t KingAttacks[SQUARE_NB];
+
+#if defined(ETHEREAL_RAY_ATTACKS)
+// PLAYDATE: sliding attacks from a 4 KB table of rays instead of the
+// ~860 KB of magic bitboard tables. On the Playdate a random read outside
+// the small cache costs ~1.2 us, so a magic lookup nearly always stalls;
+// the ray table stays small enough to be cached. Results are identical.
+enum { RAY_N, RAY_E, RAY_NE, RAY_NW, RAY_S, RAY_W, RAY_SE, RAY_SW, RAY_NB };
+ALIGN64 uint64_t Rays[RAY_NB][SQUARE_NB];
+// directions with a positive square step (N, E, NE, NW) find their first
+// blocker with the lowest set bit; the others with the highest
+static const int RayDelta[RAY_NB][2] = {
+    { 1, 0}, { 0, 1}, { 1, 1}, { 1,-1}, {-1, 0}, { 0,-1}, {-1, 1}, {-1,-1},
+};
+#else
 ALIGN64 uint64_t BishopAttacks[0x1480];
 ALIGN64 uint64_t RookAttacks[0x19000];
-ALIGN64 uint64_t KingAttacks[SQUARE_NB];
 
 ALIGN64 Magic BishopTable[SQUARE_NB];
 ALIGN64 Magic RookTable[SQUARE_NB];
+#endif
 
 static int validCoordinate(int rank, int file) {
     return 0 <= rank && rank < RANK_NB
@@ -47,6 +62,7 @@ static void setSquare(uint64_t *bb, int rank, int file) {
         *bb |= 1ull << square(rank, file);
 }
 
+#if !defined(ETHEREAL_RAY_ATTACKS)
 static int sliderIndex(uint64_t occupied, Magic *table) {
 #ifdef USE_PEXT
     return _pext_u64(occupied, table->mask);
@@ -54,6 +70,8 @@ static int sliderIndex(uint64_t occupied, Magic *table) {
     return ((occupied & table->mask) * table->magic) >> table->shift;
 #endif
 }
+
+#endif
 
 static uint64_t sliderAttacks(int sq, uint64_t occupied, const int delta[4][2]) {
 
@@ -74,6 +92,7 @@ static uint64_t sliderAttacks(int sq, uint64_t occupied, const int delta[4][2]) 
     return result;
 }
 
+#if !defined(ETHEREAL_RAY_ATTACKS)
 static void initSliderAttacks(int sq, Magic *table, uint64_t magic, const int delta[4][2]) {
 
     uint64_t edges = ((RANK_1 | RANK_8) & ~Ranks[rankOf(sq)])
@@ -96,6 +115,7 @@ static void initSliderAttacks(int sq, Magic *table, uint64_t magic, const int de
         occupied = (occupied - table[sq].mask) & table[sq].mask;
     } while (occupied);
 }
+#endif
 
 
 void initAttacks() {
@@ -106,9 +126,11 @@ void initAttacks() {
     const int BishopDelta[4][2] = {{-1,-1}, {-1, 1}, { 1,-1}, { 1, 1}};
     const int RookDelta[4][2]   = {{-1, 0}, { 0,-1}, { 0, 1}, { 1, 0}};
 
+#if !defined(ETHEREAL_RAY_ATTACKS)
     // First square has initial offset
     BishopTable[0].offset = BishopAttacks;
     RookTable[0].offset = RookAttacks;
+#endif
 
     // Init attack tables for Pawns
     for (int sq = 0; sq < 64; sq++) {
@@ -126,11 +148,23 @@ void initAttacks() {
         }
     }
 
+#if defined(ETHEREAL_RAY_ATTACKS)
+    // PLAYDATE: one ray per direction: every square from sq to the edge
+    (void) BishopDelta; (void) RookDelta;
+    for (int dir = 0; dir < RAY_NB; dir++) {
+        for (int sq = 0; sq < 64; sq++) {
+            int dr = RayDelta[dir][0], df = RayDelta[dir][1];
+            for (int r = rankOf(sq) + dr, f = fileOf(sq) + df; validCoordinate(r, f); r += dr, f += df)
+                Rays[dir][sq] |= 1ull << square(r, f);
+        }
+    }
+#else
     // Init attack tables for sliding pieces
     for (int sq = 0; sq < 64; sq++) {
         initSliderAttacks(sq, BishopTable, BishopMagics[sq], BishopDelta);
         initSliderAttacks(sq,   RookTable,   RookMagics[sq],   RookDelta);
     }
+#endif
 }
 
 uint64_t pawnAttacks(int colour, int sq) {
@@ -144,6 +178,30 @@ uint64_t knightAttacks(int sq) {
     return KnightAttacks[sq];
 }
 
+#if defined(ETHEREAL_RAY_ATTACKS)
+
+// attacks along one ray, stopping at (and including) the first blocker
+static inline uint64_t rayAttacks(int dir, int sq, uint64_t occupied) {
+    uint64_t ray = Rays[dir][sq], blockers = ray & occupied;
+    if (blockers)
+        ray ^= Rays[dir][dir < RAY_S ? getlsb(blockers) : getmsb(blockers)];
+    return ray;
+}
+
+uint64_t bishopAttacks(int sq, uint64_t occupied) {
+    assert(0 <= sq && sq < SQUARE_NB);
+    return rayAttacks(RAY_NE, sq, occupied) | rayAttacks(RAY_NW, sq, occupied)
+         | rayAttacks(RAY_SE, sq, occupied) | rayAttacks(RAY_SW, sq, occupied);
+}
+
+uint64_t rookAttacks(int sq, uint64_t occupied) {
+    assert(0 <= sq && sq < SQUARE_NB);
+    return rayAttacks(RAY_N, sq, occupied) | rayAttacks(RAY_E, sq, occupied)
+         | rayAttacks(RAY_S, sq, occupied) | rayAttacks(RAY_W, sq, occupied);
+}
+
+#else
+
 uint64_t bishopAttacks(int sq, uint64_t occupied) {
     assert(0 <= sq && sq < SQUARE_NB);
     return BishopTable[sq].offset[sliderIndex(occupied, &BishopTable[sq])];
@@ -153,6 +211,8 @@ uint64_t rookAttacks(int sq, uint64_t occupied) {
     assert(0 <= sq && sq < SQUARE_NB);
     return RookTable[sq].offset[sliderIndex(occupied, &RookTable[sq])];
 }
+
+#endif
 
 uint64_t queenAttacks(int sq, uint64_t occupied) {
     assert(0 <= sq && sq < SQUARE_NB);

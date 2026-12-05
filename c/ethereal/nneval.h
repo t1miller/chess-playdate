@@ -42,7 +42,8 @@ typedef struct EGNetwork {
 } EGNetwork;
 
 void initEndgameNNs();
-void initEndgameNN(EGNetwork *nn, char *weights[], int inputs);
+// PLAYDATE: takes precomputed float weights (see nneval.c)
+void initEndgameNN(EGNetwork *nn, const float *input, const float *hidden, int inputs);
 
 int evaluateEndgames(Board *board);
 void computeEndgameNeurons(EGNetwork *nn, NNCacheEntry *entry, Board *board);

@@ -31,10 +31,10 @@
 
 PKNetwork PKNN;
 
-static char *PKWeights[] = {
-    #include "weights/pknet_224x32x2.net"
-    ""
-};
+// PLAYDATE: the weights are precomputed floats (see
+// tests/tools/gen_ethereal_weights.py) instead of text parsed with atof at
+// startup, which took ~2 s on the device
+#include "weights/pknet_224x32x2.h"
 
 static int computePKNetworkIndex(int colour, int piece, int sq) {
     return (64 + 48) * colour
@@ -46,25 +46,15 @@ static int computePKNetworkIndex(int colour, int piece, int sq) {
 void initPKNetwork() {
 
     for (int i = 0; i < PKNETWORK_LAYER1; i++) {
-
-        char weights[strlen(PKWeights[i]) + 1];
-        strcpy(weights, PKWeights[i]);
-        strtok(weights, " ");
-
         for (int j = 0; j < PKNETWORK_INPUTS; j++)
-            PKNN.inputWeights[j][i] = atof(strtok(NULL, " "));
-        PKNN.inputBiases[i] = atof(strtok(NULL, " "));
+            PKNN.inputWeights[j][i] = PKWeightsLayer1[i][j];
+        PKNN.inputBiases[i] = PKWeightsLayer1[i][PKNETWORK_INPUTS];
     }
 
     for (int i = 0; i < PKNETWORK_OUTPUTS; i++) {
-
-        char weights[strlen(PKWeights[i + PKNETWORK_LAYER1]) + 1];
-        strcpy(weights, PKWeights[i + PKNETWORK_LAYER1]);
-        strtok(weights, " ");
-
         for (int j = 0; j < PKNETWORK_LAYER1; j++)
-            PKNN.layer1Weights[i][j] = atof(strtok(NULL, " "));
-        PKNN.layer1Biases[i] = atof(strtok(NULL, " "));
+            PKNN.layer1Weights[i][j] = PKWeightsOutput[i][j];
+        PKNN.layer1Biases[i] = PKWeightsOutput[i][PKNETWORK_LAYER1];
     }
 }
 

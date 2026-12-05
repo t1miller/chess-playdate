@@ -32,9 +32,12 @@ SRC = \
 UINCDIR = c c/ethereal
 
 # ETHEREAL_PLAYDATE: use the Playdate clock; NDEBUG: no asserts in the engine
-UDEFS = -DETHEREAL_PLAYDATE=1 -DNDEBUG
+# ETHEREAL_OPTIONS: Playdate speed-ups that keep results identical (see
+# c/ethereal/attacks.c); the benchmark can build without them to compare
+ETHEREAL_OPTIONS ?= -DETHEREAL_RAY_ATTACKS=1
+UDEFS = -DETHEREAL_PLAYDATE=1 -DNDEBUG $(ETHEREAL_OPTIONS)
 
 include $(SDK)/C_API/buildsupport/common.mk
 
 # The SDK builds the Simulator library unoptimized and without UDEFS
-CLANGFLAGS += -O2 -DETHEREAL_PLAYDATE=1 -DNDEBUG -Wno-deprecated-non-prototype
+CLANGFLAGS += -O2 -DETHEREAL_PLAYDATE=1 -DNDEBUG $(ETHEREAL_OPTIONS) -Wno-deprecated-non-prototype

@@ -19,10 +19,12 @@ sed -i '' -e "s/^bundleID=.*/bundleID=com.trent.chess.bench/" -e "s/^name=.*/nam
 
 # BENCH_OPT overrides the device compiler optimisation (default: the SDK's)
 # -B rebuilds everything, so a changed OPT takes effect
+# BENCH_ENGINE_OPTIONS overrides the Makefile's ETHEREAL_OPTIONS
+ARGS="device_bin simulator_bin"
 if [ -n "${BENCH_OPT:-}" ]; then
-    make -s -B OPT="$BENCH_OPT" device_bin simulator_bin > "$WORK/make.log" 2>&1
+    make -s -B OPT="$BENCH_OPT" ETHEREAL_OPTIONS="${BENCH_ENGINE_OPTIONS-"-DETHEREAL_RAY_ATTACKS=1"}" $ARGS > "$WORK/make.log" 2>&1
 else
-    make -s -B device_bin simulator_bin > "$WORK/make.log" 2>&1
+    make -s -B ETHEREAL_OPTIONS="${BENCH_ENGINE_OPTIONS-"-DETHEREAL_RAY_ATTACKS=1"}" $ARGS > "$WORK/make.log" 2>&1
 fi
 if [ $? -ne 0 ]; then
     echo "C BUILD FAILED"; grep -E "error" "$WORK/make.log" | head -20; exit 1
