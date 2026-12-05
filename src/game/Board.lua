@@ -33,6 +33,13 @@ function Board.squareIndexToFileRank(square)
     return math.floor(square % 8) + 1, math.floor(square / 8) + 1
 end
 
+-- true if the move takes a pawn to the last rank (boardBefore is the
+-- board before the move was played)
+function Board.isPromotion(boardBefore, fromFile, fromRank, toRank)
+    local piece = Board.pieceAt(boardBefore, fromFile, fromRank)
+    return (piece == "P" and toRank == 8) or (piece == "p" and toRank == 1)
+end
+
 -- the board turned 180 degrees, i.e. as seen from black's side
 function Board.rotate(boardStr)
     local rows = {}

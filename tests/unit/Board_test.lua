@@ -1,7 +1,7 @@
 -- Tests for src/game/Board.lua. It has no Playdate dependencies, so it
 -- runs with plain Lua 5.4 from the repo root:
 --
---   lua tests/unit/Board_test.lua
+--   tests/run_unit_tests.sh   (or: lua tests/unit/Board_test.lua)
 
 dofile("src/game/Board.lua")
 
@@ -38,6 +38,14 @@ local rotated = Board.rotate(START)
 eq(Board.pieceAt(rotated, 4, 1), "k", "rotated: black king bottom row")
 eq(Board.pieceAt(rotated, 8, 8), "R", "rotated: white rook top right")
 eq(Board.rotate(rotated), START, "rotate twice is identity")
+
+-- promotion detection
+local PROMO = "........\nP......k\n........\n........\n........\n........\np......K\n........\n"
+eq(Board.isPromotion(PROMO, 1, 7, 8), true, "white pawn a7-a8 promotes")
+eq(Board.isPromotion(PROMO, 1, 2, 1), true, "black pawn a2-a1 promotes")
+eq(Board.isPromotion(PROMO, 8, 7, 8), false, "king to the 8th rank is not a promotion")
+eq(Board.isPromotion(START, 5, 2, 4), false, "e2-e4 is not a promotion")
+eq(Board.isPromotion(START, 5, 7, 5), false, "e7-e5 is not a promotion")
 
 print(("%d checks, %d failures"):format(checks, failures))
 os.exit(failures == 0 and 0 or 1)

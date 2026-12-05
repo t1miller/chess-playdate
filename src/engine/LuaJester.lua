@@ -74,7 +74,6 @@ Js_prevYieldTime = 0
 -- move flags read by ChessGame:recordMove()
 Js_castled = false
 Js_captured = false
-Js_promoted = false
 Js_userInCheck = false
 Js_userMoved = false
 Js_computerMoved = false
@@ -1099,7 +1098,6 @@ function ShowMov(rgchMove)
         Js_movCh[1 + (i + 0)] = "="
         Js_movCh[1 + (i + 1)] = waspromo
         i = i + 2
-        Js_promoted = true
         -- promotion deostn work here
     end
     if (Js_bDraw ~= 0) then
@@ -3815,7 +3813,6 @@ function EnterMove(from_sq, to_sq, promo)
     -- added by trent
     Js_castled = false
     Js_captured = false
-    Js_promoted = false
     Js_userInCheck = false
     Js_userMoved = false
     Js_computerMoved = false
@@ -4063,7 +4060,6 @@ function Jst_Play()
     Js_computerMoved = true
     Js_captured = false
     Js_castled = false
-    Js_promoted = false
 
     Js_fEat = false
 
@@ -4089,7 +4085,6 @@ function UndoMov()
         Js_computerMoved = true
         Js_captured = false
         Js_castled = false
-        Js_promoted = false
         -- UpdateDisplay()
 
         ResetFlags()

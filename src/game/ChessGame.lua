@@ -117,6 +117,7 @@ function ChessGame:moveUser(from, to)
         return false
     end
 
+    local boardBefore = Engine.getBoard()
     if not Engine.enterMove(from, to, "") then
         printDebug("ChessGame: moveUser() move is invalid", DEBUG)
         self.illegalMoveLeavesKingInCheck = Js_userInCheck
@@ -125,7 +126,7 @@ function ChessGame:moveUser(from, to)
 
     self.usersMove = lastEngineMove()
 
-    self:recordMove(true)
+    self:recordMove(true, self.usersMove, boardBefore)
     return true
 end
 
@@ -135,13 +136,14 @@ function ChessGame:moveComputer(onProgressCallback, onDoneCallback)
     local computersMoveCoroutine = coroutine.create(function()
         self.computerThinking = true
         printDebug("ChessGame: Jst_Play start", DEBUG)
+        local boardBefore = Engine.getBoard()
         Engine.play()
         printDebug("ChessGame: Jst_Play done", DEBUG)
 
         self.computersMove = lastEngineMove()
 
         printDebug("ChessGame: nodes searched= " .. Js_cCompNodes .. " time=" .. getTime().." depth="..Js_maxDepth, DEBUG)     -- to see performance
-        self:recordMove(false)
+        self:recordMove(false, self.computersMove, boardBefore)
         self.computerThinking = false
     end)
 
@@ -149,12 +151,13 @@ function ChessGame:moveComputer(onProgressCallback, onDoneCallback)
 end
 
 -- capture what the move just played did, then update the game status
-function ChessGame:recordMove(byUser)
+function ChessGame:recordMove(byUser, move, boardBefore)
     self.lastMove = {
         byUser = byUser,
         captured = Js_captured,
         castled = Js_castled,
-        promoted = Js_promoted,
+        -- the engine doesn't flag promotions for user moves, so check the board
+        promoted = Board.isPromotion(boardBefore, move.fromFile, move.fromRank, move.toRank),
         check = Js_fCheck_kc,
     }
     self:refreshStatus()
