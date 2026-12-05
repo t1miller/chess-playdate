@@ -1,0 +1,106 @@
+// Desktop tests for the Ethereal engine as built for the game
+// (c/ethereal + c/ethereal_api.c). Run with tests/run_c_tests.sh.
+
+#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../../c/ethereal_api.h"
+
+static int failures = 0, checks = 0;
+
+static void expectU64(uint64_t actual, uint64_t expected, const char *name) {
+    checks++;
+    if (actual != expected) {
+        failures++;
+        printf("FAIL %s: got %" PRIu64 ", expected %" PRIu64 "\n", name, actual, expected);
+    }
+}
+
+static void expectStr(const char *actual, const char *expected, const char *name) {
+    checks++;
+    if (strcmp(actual, expected) != 0) {
+        failures++;
+        printf("FAIL %s: got %s, expected %s\n", name, actual, expected);
+    }
+}
+
+int main(void) {
+    ethereal_init(2);
+
+    // perft: published move-tree sizes (chessprogramming.org/Perft_Results)
+    struct { const char *name, *fen; int depth; uint64_t nodes; } perfts[] = {
+        { "start", "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", 4, 197281 },
+        { "kiwipete", "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1", 3, 97862 },
+        { "position 3", "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1", 5, 674624 },
+        { "position 4", "r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1", 4, 422333 },
+        { "position 5", "rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8", 3, 62379 },
+    };
+    for (size_t i = 0; i < sizeof(perfts) / sizeof(perfts[0]); i++)
+        expectU64(ethereal_perft(perfts[i].fen, perfts[i].depth), perfts[i].nodes, perfts[i].name);
+
+    // the port must search exactly like the original Ethereal 12.75: same
+    // best move and node count (tests/tools/ethereal_reference.sh)
+    EtherealResult r;
+    FILE *ref = fopen("tests/fixtures/ethereal_reference.txt", "r");
+    char line[512];
+    int refCases = 0;
+    while (ref && fgets(line, sizeof(line), ref)) {
+        char *fen = strtok(line, "|"), *depth = strtok(NULL, "|");
+        char *move = strtok(NULL, "|"), *nodes = strtok(NULL, "|\n");
+        if (!fen || !depth || !move || !nodes) continue;
+        ethereal_new_game();
+        ethereal_best_move(fen, 0, atoi(depth), &r);
+        char name[600];
+        snprintf(name, sizeof(name), "reference %s move", fen);
+        expectStr(r.move, move, name);
+        snprintf(name, sizeof(name), "reference %s nodes", fen);
+        expectU64(r.nodes, strtoull(nodes, NULL, 10), name);
+        refCases++;
+    }
+    if (ref) fclose(ref);
+    checks++;
+    if (refCases < 10) {
+        failures++;
+        printf("FAIL only %d reference positions read\n", refCases);
+    }
+
+    // positions with one clearly right move
+    struct { const char *name, *fen, *move; } tactics[] = {
+        { "black mates", "7K/8/6k1/8/8/8/8/1q6 b - - 0 1", "b1b8" },
+        { "take the free queen", "4k3/8/8/3q4/8/8/8/3RK3 w - - 0 1", "d1d5" },
+        { "promote", "8/P6k/8/8/8/8/8/K7 w - - 0 1", "a7a8q" },
+    };
+    for (size_t i = 0; i < sizeof(tactics) / sizeof(tactics[0]); i++) {
+        ethereal_new_game();
+        checks++;
+        if (ethereal_best_move(tactics[i].fen, 0, 6, &r) != 0) {
+            failures++;
+            printf("FAIL %s: search failed\n", tactics[i].name);
+            continue;
+        }
+        expectStr(r.move, tactics[i].move, tactics[i].name);
+    }
+
+    // no legal moves: checkmated or stalemated
+    checks++;
+    if (ethereal_best_move("7k/6Q1/6K1/8/8/8/8/8 b - - 0 1", 0, 3, &r) != -1) {
+        failures++;
+        printf("FAIL mated side has no move\n");
+    }
+
+    // time limit is respected
+    ethereal_new_game();
+    ethereal_best_move("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1", 300, 0, &r);
+    checks++;
+    if (r.elapsedMs > 400) {
+        failures++;
+        printf("FAIL 300 ms search took %d ms\n", r.elapsedMs);
+    }
+    printf("speed: kiwipete for 300 ms: depth %d, %" PRIu64 " nodes, %d ms, %" PRIu64 " nps, best %s (desktop speed)\n",
+        r.depth, r.nodes, r.elapsedMs, r.elapsedMs ? r.nodes * 1000 / (uint64_t) r.elapsedMs : 0, r.move);
+
+    printf("%d checks, %d failures\n", checks, failures);
+    return failures == 0 ? 0 : 1;
+}

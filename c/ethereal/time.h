@@ -18,13 +18,18 @@
 
 #pragma once
 
-#if defined(_WIN32) || defined(_WIN64)
+#if defined(ETHEREAL_PLAYDATE)
+    // PLAYDATE: no OS clock headers needed
+#elif defined(_WIN32) || defined(_WIN64)
     #include <windows.h>
 #else
     #include <sys/time.h>
 #endif
 
 #include "types.h"
+
+// PLAYDATE: supplied by the Playdate glue when ETHEREAL_PLAYDATE is defined
+unsigned int etherealPlatformTimeMs(void);
 
 double getRealTime();
 double elapsedTime(SearchInfo *info);

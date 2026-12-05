@@ -21,6 +21,7 @@
 #include <stdint.h>
 
 #include "types.h"
+#include "movepicker.h" // PLAYDATE: for SearchFrame
 
 struct SearchInfo {
     int depth, values[MAX_PLY];
@@ -33,6 +34,20 @@ struct PVariation {
     uint16_t line[MAX_PLY];
     int length;
 };
+
+// PLAYDATE: results of the last completed iteration (see search.c)
+extern int LAST_SEARCH_DEPTH, LAST_SEARCH_SCORE;
+
+// PLAYDATE: the Playdate's stack is ~60 KB, too small for Ethereal's
+// per-ply buffers (~3 KB in search()). Each search/qsearch/singularity
+// call takes one of these preallocated frames instead. Nesting is at most
+// two calls per ply plus one, hence 2 * MAX_PLY + 8.
+struct SearchFrame {
+    MovePicker movePicker;
+    PVariation lpv;
+    uint16_t quietsTried[MAX_MOVES], capturesTried[MAX_MOVES];
+};
+enum { SEARCH_FRAMES = 2 * MAX_PLY + 8 };
 
 void initSearch();
 void getBestMove(Thread *threads, Board *board, Limits *limits, uint16_t *best, uint16_t *ponder);

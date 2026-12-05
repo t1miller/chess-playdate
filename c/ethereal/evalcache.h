@@ -21,14 +21,15 @@
 #include "types.h"
 
 enum {
-    EVAL_CACHE_KEY_SIZE = 16,
-    EVAL_CACHE_MASK     = 0xFFFF,
+    // PLAYDATE: 4096-entry caches (were 65536) to fit the Playdate's 16 MB
+    EVAL_CACHE_KEY_SIZE = 12,
+    EVAL_CACHE_MASK     = 0xFFF,
     EVAL_CACHE_SIZE     = 1 << EVAL_CACHE_KEY_SIZE,
 };
 
 enum {
-    PK_CACHE_KEY_SIZE   = 16,
-    PK_CACHE_MASK       = 0xFFFF,
+    PK_CACHE_KEY_SIZE   = 12,
+    PK_CACHE_MASK       = 0xFFF,
     PK_CACHE_SIZE       = 1 << PK_CACHE_KEY_SIZE,
 };
 

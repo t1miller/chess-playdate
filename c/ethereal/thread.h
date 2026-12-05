@@ -68,6 +68,10 @@ struct Thread {
     int index, nthreads;
     Thread *threads;
     jmp_buf jbuffer;
+
+    // PLAYDATE: per-call search buffers kept off the stack (see search.h)
+    SearchFrame *frames;
+    int frameIndex;
 };
 
 

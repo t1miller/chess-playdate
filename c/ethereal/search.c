@@ -19,7 +19,7 @@
 #include <assert.h>
 #include <inttypes.h>
 #include <math.h>
-#include <pthread.h>
+// PLAYDATE: single-threaded, no pthreads
 #include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -47,6 +47,10 @@
 int LMRTable[64][64];      // Late Move Reductions
 volatile int ABORT_SIGNAL; // Global ABORT flag for threads
 volatile int IS_PONDERING; // Global PONDER flag for threads
+
+// PLAYDATE: depth and score of the last completed iteration of the most
+// recent getBestMove(), read by c/ethereal_api.c
+int LAST_SEARCH_DEPTH, LAST_SEARCH_SCORE;
 volatile int ANALYSISMODE; // Whether to make some changes for Analysis
 
 void initSearch() {
@@ -60,12 +64,17 @@ void initSearch() {
 void getBestMove(Thread *threads, Board *board, Limits *limits, uint16_t *best, uint16_t *ponder) {
 
     SearchInfo info = {0};
-    pthread_t pthreads[threads->nthreads];
 
     // Allow Syzygy to refine the move list for optimal results
     if (!limits->limitedByMoves && limits->multiPV == 1)
         if (tablebasesProbeDTZ(board, limits, best, ponder))
             return;
+
+    // PLAYDATE: allocate the per-call frames once, and start from the
+    // first one (an aborted search never released its frames)
+    if (threads->frames == NULL)
+        threads->frames = malloc(sizeof(SearchFrame) * SEARCH_FRAMES);
+    threads->frameIndex = 0;
 
     // Minor house keeping for starting a search
     updateTT(); // Table has an age component
@@ -73,20 +82,14 @@ void getBestMove(Thread *threads, Board *board, Limits *limits, uint16_t *best, 
     initTimeManagment(&info, limits);
     newSearchThreadPool(threads, board, limits, &info);
 
-    // Create a new thread for each of the helpers and reuse the current
-    // thread for the main thread, which avoids some overhead and saves
-    // us from having the current thread eating CPU time while waiting
-    for (int i = 1; i < threads->nthreads; i++)
-        pthread_create(&pthreads[i], NULL, &iterativeDeepening, &threads[i]);
+    // PLAYDATE: the Playdate has one core and no threads, so only the
+    // main thread searches (helper threads are never created)
     iterativeDeepening((void*) &threads[0]);
-
-    // When the main thread exits it should signal for the helpers to
-    // shutdown. Wait until all helpers have finished before moving on
     ABORT_SIGNAL = 1;
-    for (int i = 1; i < threads->nthreads; i++)
-        pthread_join(pthreads[i], NULL);
 
     // The main thread will update SearchInfo with results
+    LAST_SEARCH_DEPTH = info.depth;
+    LAST_SEARCH_SCORE = info.values[info.depth];
     *best = info.bestMoves[info.depth];
     *ponder = info.ponderMoves[info.depth];
 }
@@ -187,7 +190,7 @@ void aspirationWindow(Thread *thread) {
     }
 }
 
-int search(Thread *thread, PVariation *pv, int alpha, int beta, int depth) {
+static int searchImpl(Thread *thread, SearchFrame *frame, PVariation *pv, int alpha, int beta, int depth) {
 
     const int PvNode   = (alpha != beta - 1);
     const int RootNode = (thread->height == 0);
@@ -201,9 +204,10 @@ int search(Thread *thread, PVariation *pv, int alpha, int beta, int depth) {
     int inCheck, isQuiet, improving, extension, singular, skipQuiets = 0;
     int eval, value = -MATE, best = -MATE, futilityMargin, seeMargin[2];
     uint16_t move, ttMove = NONE_MOVE, bestMove = NONE_MOVE;
-    uint16_t quietsTried[MAX_MOVES], capturesTried[MAX_MOVES];
-    MovePicker movePicker;
-    PVariation lpv;
+    // PLAYDATE: these buffers live in the frame, not on the stack
+    uint16_t *const quietsTried = frame->quietsTried, *const capturesTried = frame->capturesTried;
+    MovePicker *const movePicker = &frame->movePicker;
+    PVariation *const lpv = &frame->lpv;
 
     // Step 1. Quiescence Search. Perform a search using mostly tactical
     // moves to reach a more stable position for use as a static evaluation
@@ -346,7 +350,7 @@ int search(Thread *thread, PVariation *pv, int alpha, int beta, int depth) {
         R = 4 + depth / 6 + MIN(3, (eval - beta) / 200);
 
         apply(thread, board, NULL_MOVE);
-        value = -search(thread, &lpv, -beta, -beta+1, depth-R);
+        value = -search(thread, lpv, -beta, -beta+1, depth-R);
         revert(thread, board, NULL_MOVE);
 
         if (value >= beta) return beta;
@@ -362,19 +366,19 @@ int search(Thread *thread, PVariation *pv, int alpha, int beta, int depth) {
 
         // Try tactical moves which maintain rBeta
         rBeta = MIN(beta + ProbCutMargin, MATE - MAX_PLY - 1);
-        initNoisyMovePicker(&movePicker, thread, rBeta - eval);
-        while ((move = selectNextMove(&movePicker, board, 1)) != NONE_MOVE) {
+        initNoisyMovePicker(movePicker, thread, rBeta - eval);
+        while ((move = selectNextMove(movePicker, board, 1)) != NONE_MOVE) {
 
             // Apply move, skip if move is illegal
             if (!apply(thread, board, move)) continue;
 
             // For high depths, verify the move first with a depth one search
             if (depth >= 2 * ProbCutDepth)
-                value = -search(thread, &lpv, -rBeta, -rBeta+1, 1);
+                value = -search(thread, lpv, -rBeta, -rBeta+1, 1);
 
             // For low depths, or after the above, verify with a reduced search
             if (depth < 2 * ProbCutDepth || value >= rBeta)
-                value = -search(thread, &lpv, -rBeta, -rBeta+1, depth-4);
+                value = -search(thread, lpv, -rBeta, -rBeta+1, depth-4);
 
             // Revert the board state
             revert(thread, board, move);
@@ -386,8 +390,8 @@ int search(Thread *thread, PVariation *pv, int alpha, int beta, int depth) {
 
     // Step 10. Initialize the Move Picker and being searching through each
     // move one at a time, until we run out or a move generates a cutoff
-    initMovePicker(&movePicker, thread, ttMove);
-    while ((move = selectNextMove(&movePicker, board, skipQuiets)) != NONE_MOVE) {
+    initMovePicker(movePicker, thread, ttMove);
+    while ((move = selectNextMove(movePicker, board, skipQuiets)) != NONE_MOVE) {
 
         // MultiPV and searchmoves may limit our search options
         if (RootNode && moveExaminedByMultiPV(thread, move)) continue;
@@ -430,25 +434,25 @@ int search(Thread *thread, PVariation *pv, int alpha, int beta, int depth) {
 
             // Step 11D (~8 elo). Counter Move Pruning. Moves with poor counter
             // move history are pruned at near leaf nodes of the search.
-            if (   movePicker.stage > STAGE_COUNTER_MOVE
+            if (   movePicker->stage > STAGE_COUNTER_MOVE
                 && cmhist < CounterMoveHistoryLimit[improving]
                 && depth - R <= CounterMovePruningDepth[improving])
                 continue;
 
             // Step 11E (~1.5 elo). Follow Up Move Pruning. Moves with poor
             // follow up move history are pruned at near leaf nodes of the search.
-            if (   movePicker.stage > STAGE_COUNTER_MOVE
+            if (   movePicker->stage > STAGE_COUNTER_MOVE
                 && fmhist < FollowUpMoveHistoryLimit[improving]
                 && depth - R <= FollowUpMovePruningDepth[improving])
                 continue;
         }
 
         // Step 12 (~42 elo). Static Exchange Evaluation Pruning. Prune moves which fail
-        // to beat a depth dependent SEE threshold. The use of movePicker.stage
+        // to beat a depth dependent SEE threshold. The use of movePicker->stage
         // is a speedup, which assumes that good noisy moves have a positive SEE
         if (    best > -MATE_IN_MAX
             &&  depth <= SEEPruningDepth
-            &&  movePicker.stage > STAGE_GOOD_NOISY
+            &&  movePicker->stage > STAGE_GOOD_NOISY
             && !staticExchangeEvaluation(board, move, seeMargin[isQuiet]))
             continue;
 
@@ -478,7 +482,7 @@ int search(Thread *thread, PVariation *pv, int alpha, int beta, int depth) {
         // extend for any position where our King is checked. We also selectivly extend moves
         // with very strong continuation histories, so long as they are along the PV line
 
-        extension = singular ? singularity(thread, &movePicker, ttValue, depth, beta)
+        extension = singular ? singularity(thread, movePicker, ttValue, depth, beta)
                   : inCheck || (isQuiet && PvNode && cmhist > HistexLimit && fmhist > HistexLimit);
 
         newDepth = depth + (extension && !RootNode);
@@ -487,7 +491,7 @@ int search(Thread *thread, PVariation *pv, int alpha, int beta, int depth) {
         // If this happens, and the rBeta used is greater than beta, then we have multiple moves
         // which appear to beat beta at a reduced depth. singularity() sets the stage to STAGE_DONE
 
-        if (movePicker.stage == STAGE_DONE) {
+        if (movePicker->stage == STAGE_DONE) {
             revert(thread, board, move);
             return MAX(ttValue - depth, -MATE);
         }
@@ -507,7 +511,7 @@ int search(Thread *thread, PVariation *pv, int alpha, int beta, int depth) {
             R += inCheck && pieceType(board->squares[MoveTo(move)]) == KING;
 
             // Reduce for Killers and Counters
-            R -= movePicker.stage < STAGE_QUIET;
+            R -= movePicker->stage < STAGE_QUIET;
 
             // Adjust based on history scores
             R -= MAX(-2, MIN(2, hist / 5000));
@@ -527,21 +531,21 @@ int search(Thread *thread, PVariation *pv, int alpha, int beta, int depth) {
         // Step 16A. If we triggered the LMR conditions (which we know by the value of R),
         // then we will perform a reduced search on the null alpha window, as we have no
         // expectation that this move will be worth looking into deeper
-        if (R != 1) value = -search(thread, &lpv, -alpha-1, -alpha, newDepth-R);
+        if (R != 1) value = -search(thread, lpv, -alpha-1, -alpha, newDepth-R);
 
         // Step 16B. There are two situations in which we will search again on a null window,
         // but without a depth reduction R. First, if the LMR search happened, and failed
         // high, secondly, if we did not try an LMR search, and this is not the first move
         // we have tried in a PvNode, we will research with the normally reduced depth
         if ((R != 1 && value > alpha) || (R == 1 && !(PvNode && played == 1)))
-            value = -search(thread, &lpv, -alpha-1, -alpha, newDepth-1);
+            value = -search(thread, lpv, -alpha-1, -alpha, newDepth-1);
 
         // Step 16C. Finally, if we are in a PvNode and a move beat alpha while being
         // search on a reduced depth, we will search again on the normal window. Also,
         // if we did not perform Step 15B, we will search for the first time on the
         // normal window. This happens only for the first move in a PvNode
         if (PvNode && (played == 1 || value > alpha))
-            value = -search(thread, &lpv, -beta, -alpha, newDepth-1);
+            value = -search(thread, lpv, -beta, -alpha, newDepth-1);
 
         // Revert the board state
         revert(thread, board, move);
@@ -557,9 +561,9 @@ int search(Thread *thread, PVariation *pv, int alpha, int beta, int depth) {
                 alpha = value;
 
                 // Copy our child's PV and prepend this move to it
-                pv->length = 1 + lpv.length;
+                pv->length = 1 + lpv->length;
                 pv->line[0] = move;
-                memcpy(pv->line + 1, lpv.line, sizeof(uint16_t) * lpv.length);
+                memcpy(pv->line + 1, lpv->line, sizeof(uint16_t) * lpv->length);
 
                 // Search failed high
                 if (alpha >= beta) break;
@@ -597,15 +601,16 @@ int search(Thread *thread, PVariation *pv, int alpha, int beta, int depth) {
     return best;
 }
 
-int qsearch(Thread *thread, PVariation *pv, int alpha, int beta) {
+static int qsearchImpl(Thread *thread, SearchFrame *frame, PVariation *pv, int alpha, int beta) {
 
     Board *const board = &thread->board;
 
     int eval, value, best;
     int ttHit, ttValue = 0, ttEval = VALUE_NONE, ttDepth = 0, ttBound = 0;
     uint16_t move, ttMove = NONE_MOVE;
-    MovePicker movePicker;
-    PVariation lpv;
+    // PLAYDATE: these buffers live in the frame, not on the stack
+    MovePicker *const movePicker = &frame->movePicker;
+    PVariation *const lpv = &frame->lpv;
 
     // Prefetch TT as early as reasonable
     prefetchTTEntry(board->hash);
@@ -663,12 +668,12 @@ int qsearch(Thread *thread, PVariation *pv, int alpha, int beta) {
     // Step 7. Move Generation and Looping. Generate all tactical moves
     // and return those which are winning via SEE, and also strong enough
     // to beat the margin computed in the Delta Pruning step found above
-    initNoisyMovePicker(&movePicker, thread, MAX(1, alpha - eval - QSSeeMargin));
-    while ((move = selectNextMove(&movePicker, board, 1)) != NONE_MOVE) {
+    initNoisyMovePicker(movePicker, thread, MAX(1, alpha - eval - QSSeeMargin));
+    while ((move = selectNextMove(movePicker, board, 1)) != NONE_MOVE) {
 
         // Search the next ply if the move is legal
         if (!apply(thread, board, move)) continue;
-        value = -qsearch(thread, &lpv, -beta, -alpha);
+        value = -qsearch(thread, lpv, -beta, -alpha);
         revert(thread, board, move);
 
         // Improved current value
@@ -680,9 +685,9 @@ int qsearch(Thread *thread, PVariation *pv, int alpha, int beta) {
                 alpha = value;
 
                 // Update the Principle Variation
-                pv->length = 1 + lpv.length;
+                pv->length = 1 + lpv->length;
                 pv->line[0] = move;
-                memcpy(pv->line + 1, lpv.line, sizeof(uint16_t) * lpv.length);
+                memcpy(pv->line + 1, lpv->line, sizeof(uint16_t) * lpv->length);
             }
         }
 
@@ -788,28 +793,29 @@ int staticExchangeEvaluation(Board *board, uint16_t move, int threshold) {
     return board->turn != colour;
 }
 
-int singularity(Thread *thread, MovePicker *mp, int ttValue, int depth, int beta) {
+static int singularityImpl(Thread *thread, SearchFrame *frame, MovePicker *mp, int ttValue, int depth, int beta) {
 
     uint16_t move;
     int skipQuiets = 0, quiets = 0, tacticals = 0;
     int value = -MATE, rBeta = MAX(ttValue - depth, -MATE);
 
-    MovePicker movePicker;
-    PVariation lpv; lpv.length = 0;
+    // PLAYDATE: these buffers live in the frame, not on the stack
+    MovePicker *const movePicker = &frame->movePicker;
+    PVariation *const lpv = &frame->lpv; lpv->length = 0;
     Board *const board = &thread->board;
 
     // Table move was already applied
     revert(thread, board, mp->tableMove);
 
     // Iterate over each move, except for the table move
-    initSingularMovePicker(&movePicker, thread, mp->tableMove);
-    while ((move = selectNextMove(&movePicker, board, skipQuiets)) != NONE_MOVE) {
+    initSingularMovePicker(movePicker, thread, mp->tableMove);
+    while ((move = selectNextMove(movePicker, board, skipQuiets)) != NONE_MOVE) {
 
         assert(move != mp->tableMove); // Skip the table move
 
         // Perform a reduced depth search on a null rbeta window
         if (!apply(thread, board, move)) continue;
-        value = -search(thread, &lpv, -rBeta-1, -rBeta, depth / 2 - 1);
+        value = -search(thread, lpv, -rBeta-1, -rBeta, depth / 2 - 1);
         revert(thread, board, move);
 
         // Move failed high, thus mp->tableMove is not singular
@@ -835,4 +841,29 @@ int singularity(Thread *thread, MovePicker *mp, int ttValue, int depth, int beta
 
     // Move is singular if all other moves failed low
     return value <= rBeta;
+}
+
+// PLAYDATE: thin wrappers that hand each call its own SearchFrame from the
+// thread's preallocated array (see SearchFrame above). An aborted search
+// longjmps past the frameIndex-- below; getBestMove() resets it.
+
+int search(Thread *thread, PVariation *pv, int alpha, int beta, int depth) {
+    SearchFrame *frame = &thread->frames[thread->frameIndex++];
+    int value = searchImpl(thread, frame, pv, alpha, beta, depth);
+    thread->frameIndex--;
+    return value;
+}
+
+int qsearch(Thread *thread, PVariation *pv, int alpha, int beta) {
+    SearchFrame *frame = &thread->frames[thread->frameIndex++];
+    int value = qsearchImpl(thread, frame, pv, alpha, beta);
+    thread->frameIndex--;
+    return value;
+}
+
+int singularity(Thread *thread, MovePicker *mp, int ttValue, int depth, int beta) {
+    SearchFrame *frame = &thread->frames[thread->frameIndex++];
+    int value = singularityImpl(thread, frame, mp, ttValue, depth, beta);
+    thread->frameIndex--;
+    return value;
 }

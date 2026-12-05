@@ -27,7 +27,10 @@
 int MoveOverhead = 100; // Set by UCI options
 
 double getRealTime() {
-#if defined(_WIN32) || defined(_WIN64)
+#if defined(ETHEREAL_PLAYDATE)
+    // PLAYDATE: milliseconds from the Playdate system clock
+    return (double) etherealPlatformTimeMs();
+#elif defined(_WIN32) || defined(_WIN64)
     return (double)(GetTickCount());
 #else
     struct timeval tv;
