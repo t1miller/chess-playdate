@@ -49,6 +49,8 @@ GAME_STATUS = {
     IN_PROGRESS = "IN_PROGRESS",
     USER_WON = "USER_WON",
     COMPUTER_WON = "COMPUTER_WON",
+    WHITE_WON = "WHITE_WON",            -- two-player games
+    BLACK_WON = "BLACK_WON",
     RESIGN = "RESIGN",
     DRAW = "DRAW",
     DRAW_BY_REPETITION = "DRAW_BY_REPETITION",
@@ -59,6 +61,8 @@ GAME_STATUS = {
 local GAME_OVER_STATUSES <const> = {
     [GAME_STATUS.USER_WON] = true,
     [GAME_STATUS.COMPUTER_WON] = true,
+    [GAME_STATUS.WHITE_WON] = true,
+    [GAME_STATUS.BLACK_WON] = true,
     [GAME_STATUS.RESIGN] = true,
     [GAME_STATUS.DRAW] = true,
     [GAME_STATUS.DRAW_BY_REPETITION] = true,
@@ -114,6 +118,7 @@ end
 ---@class SavedChessGame
 ---@field version integer
 ---@field isUserWhite boolean?
+---@field twoPlayer boolean?
 ---@field game SavedNumbfishGame
 
 ---@class ChessGame
@@ -122,6 +127,7 @@ end
 ---@field thinkSeconds number
 ---@field maxDepth integer
 ---@field isUserWhite boolean?
+---@field twoPlayer boolean pass and play: both sides are people, no computer
 ---@field status GameStatus
 ---@field lastMove LastMove?
 ---@field lastMoveText string
@@ -144,6 +150,7 @@ function ChessGame:init()
     self.book = loadBook()
     self.thinkSeconds = 2
     self.maxDepth = 4
+    self.twoPlayer = false
     ethereal.init(HASH_MEGABYTES)
     self:resetState(NF.Game.new())
 end
@@ -391,8 +398,13 @@ function ChessGame:refreshStatus()
         status = self.game:moveCount() == 0 and GAME_STATUS.NEW_GAME or GAME_STATUS.IN_PROGRESS
     elseif s == NF.STATUS.CHECKMATE then
         -- the side to move is mated
-        local userMated = (self.game:sideToMove() == NF.WHITE) == (self.isUserWhite ~= false)
-        status = userMated and GAME_STATUS.COMPUTER_WON or GAME_STATUS.USER_WON
+        local whiteMated = self.game:sideToMove() == NF.WHITE
+        if self.twoPlayer then
+            status = whiteMated and GAME_STATUS.BLACK_WON or GAME_STATUS.WHITE_WON
+        else
+            local userMated = whiteMated == (self.isUserWhite ~= false)
+            status = userMated and GAME_STATUS.COMPUTER_WON or GAME_STATUS.USER_WON
+        end
     elseif s == NF.STATUS.STALEMATE then
         status = GAME_STATUS.STALEMATE
     elseif s == NF.STATUS.REPETITION then
@@ -425,7 +437,23 @@ end
 -- true when it's the computer's move
 ---@return boolean
 function ChessGame:isComputersTurn()
+    if self.twoPlayer then
+        return false
+    end
     return (self.game:sideToMove() == NF.WHITE) ~= (self.isUserWhite ~= false)
+end
+
+-- true if white is to move
+---@return boolean
+function ChessGame:isWhiteToMove()
+    return self.game:sideToMove() == NF.WHITE
+end
+
+-- pass and play (both sides are people) or against the computer; takes
+-- effect for the next game
+---@param twoPlayer boolean
+function ChessGame:setTwoPlayer(twoPlayer)
+    self.twoPlayer = twoPlayer
 end
 
 ---@return boolean
@@ -435,11 +463,19 @@ end
 
 ---@return boolean
 function ChessGame:undoLastTwoMoves()
-    if self.game:moveCount() < 2 then
+    return self:undoMoves(2)
+end
+
+-- take back the last `count` moves; false if there aren't that many
+---@param count integer
+---@return boolean
+function ChessGame:undoMoves(count)
+    if self.game:moveCount() < count then
         return false
     end
-    self.game:undo()
-    self.game:undo()
+    for _ = 1, count do
+        self.game:undo()
+    end
     self.lastMove = nil
     self.illegalMoveLeavesKingInCheck = false
     self:refreshStatus()
@@ -549,6 +585,7 @@ function ChessGame:toSavedTable()
     return {
         version = SAVE_VERSION,
         isUserWhite = self.isUserWhite,
+        twoPlayer = self.twoPlayer,
         game = self.game:toSavedTable(),
     }
 end
@@ -564,6 +601,7 @@ function ChessGame:initFromSavedTable(data)
     if game == nil then
         return false
     end
+    self.twoPlayer = data.twoPlayer == true
     self:resetState(game)
     return true
 end

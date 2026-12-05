@@ -43,7 +43,8 @@ local USER_MOVE_LANDS_MS <const> = 300
 ---@class ChessViewModel
 ---@field settings Settings
 ---@field difficulty string a key of GAME_DIFFICULTY, e.g. "level 4"
----@field isUserWhite boolean
+---@field isUserWhite boolean the user's side; in two-player games, the side shown at the bottom
+---@field twoPlayer boolean pass and play: two people, no computer
 ---@field boardGrid BoardGrid
 ---@field capturedPieces CapturedPieces
 ---@field moveGrid MoveGrid
@@ -59,6 +60,8 @@ local USER_MOVE_LANDS_MS <const> = 300
 ---@field isGameReady boolean
 ---@field difficultyMenuItem _MenuItem?
 ---@field inputHandler table<string, function> the board's button handlers
+---@field endGameDialog Dialog? the "Checkmate!" etc. dialog, while it's up
+---@field lastDialog Dialog? the side dialog opened from the new game dialog (tests)
 ---@field bPressed boolean B went down while the board had input
 ---@field bHeld boolean B has been held long enough to open the debug panel
 
@@ -79,6 +82,10 @@ function ChessViewModel:init()
         self.difficulty = "level 1"
     end
     self.isUserWhite = self.settings:get(SettingKeys.isUserWhite) ~= false
+    self.twoPlayer = self.settings:get(SettingKeys.twoPlayer) == true
+    if self.twoPlayer then
+        self.isUserWhite = true   -- white moves first, at the bottom
+    end
 
     -- setup UI
     self.boardGrid = BoardGrid(self.isUserWhite)
@@ -131,7 +138,8 @@ function ChessViewModel:init()
         end
     end)
 
-    DebugLog.add("launch: level %s, user plays %s", self.difficulty, self.isUserWhite and "white" or "black")
+    DebugLog.add("launch: level %s, %s", self.difficulty,
+        self.twoPlayer and "two players" or ("user plays " .. (self.isUserWhite and "white" or "black")))
     self:newGame(self.isUserWhite, true)
     self:setupMenu()
 end
@@ -157,7 +165,9 @@ function ChessViewModel:debugInfo()
         end
     end
     local info = {
-        ("Turn: %s (you play %s)%s"):format(turn, self.isUserWhite and "white" or "black", thinking),
+        self.twoPlayer
+            and ("Turn: %s (two players)"):format(game:isWhiteToMove() and "white" or "black")
+            or ("Turn: %s (you play %s)%s"):format(turn, self.isUserWhite and "white" or "black", thinking),
         ("Status: %s  moves: %d  %s: %ss, depth %d"):format(game:getStatus(), game.game:moveCount(),
             self.difficulty, tostring(level[1]), level[2]),
         "Last computer move: " .. last,
@@ -228,6 +238,12 @@ end
 function ChessViewModel:newGame(isUserWhite, gameJustLaunched)
     -- false until the engine is initialized and any saved game is restored
     self.isGameReady = false
+    -- a new game closes the last game's result, if it's still up
+    if self.endGameDialog and self.endGameDialog:isShowing() then
+        self.endGameDialog:dismiss()
+    end
+    self.endGameDialog = nil
+    self.chessGame:setTwoPlayer(self.twoPlayer)
     self.gameNumber += 1
     self.computerStartPending = false
 
@@ -351,6 +367,8 @@ function ChessViewModel:getUsersMove(from, to)
         self.computerStartPending = false
         if self.chessGame:isGameOver() then
             self:showEndGameDialog(self.chessGame:getStatus())
+        elseif self.twoPlayer then
+            self:faceSideToMove()
         elseif self.chessGame:isComputersTurn() then
             self:getComputersMove()
         end
@@ -380,6 +398,17 @@ function ChessViewModel:gameStateMachine()
     end
     if #self.chessGame:legalTargets(square) > 0 then
         self.boardGrid:select(square)
+    end
+end
+
+-- two-player games: turn the board so the player to move is at the bottom
+function ChessViewModel:faceSideToMove()
+    local white = self.chessGame:isWhiteToMove()
+    if white ~= self.isUserWhite then
+        self.isUserWhite = white
+        self:changeColor()
+        self.boardGrid:clearSelection()
+        self:refreshViews()
     end
 end
 
@@ -419,12 +448,15 @@ end
 
 -- undo last 2 moves
 function ChessViewModel:undoMove()
-    local success = self.chessGame:undoLastTwoMoves()
+    -- against the computer, take back its reply and the user's move; in a
+    -- two-player game, just the last move
+    local count = self.twoPlayer and 1 or 2
+    local success = self.chessGame:undoMoves(count)
     if success then
-        self.toast:show("Undid 2 moves.", 50)
-        -- animate the user's move (the earlier of the two) backwards
-        local usersMove = self.history:getMove(self.history:length() - 1)
-        self.history:pop(2)
+        self.toast:show(count == 1 and "Undid 1 move." or "Undid 2 moves.", 50)
+        -- animate the earliest undone move backwards
+        local usersMove = self.history:getMove(self.history:length() - count + 1)
+        self.history:pop(count)
         if self.history:getLatestBoard() ~= self.chessGame:getBoard() then
             -- history didn't match the engine (e.g. a save without history)
             self.history:reset(self.chessGame:getBoard())
@@ -432,6 +464,9 @@ function ChessViewModel:undoMove()
         end
         self.boardGrid:clearSelection()
         self:refreshViews(usersMove, true)
+        if self.twoPlayer then
+            self:faceSideToMove()
+        end
     else
         self.toast:show("Nothing to undo.",50)
     end
@@ -452,7 +487,11 @@ function ChessViewModel:loadPrevGame()
         history = GameHistory.new(self.chessGame:getBoard())
     end
     self.history = history
+    self.twoPlayer = self.chessGame.twoPlayer
     self:refreshViews()
+    if self.twoPlayer then
+        self:faceSideToMove()
+    end
 
     -- the save file is kept until a newer save replaces it, so quitting
     -- while the computer is thinking still leaves a game to resume
@@ -592,7 +631,7 @@ function ChessViewModel:setupMenu()
     end)
 
     menu:addMenuItem("new game", function()
-        self:showChooseColorDialog()
+        self:showNewGameDialog()
     end)
 
     menu:addMenuItem("undo move", function()
@@ -606,11 +645,16 @@ end
 
 ---@param status GameStatus
 function ChessViewModel:showEndGameDialog(status)
+    if self.endGameDialog and self.endGameDialog:isShowing() then
+        self.endGameDialog:dismiss()
+    end
     local endGameDialog = Dialog(200, 120, nil, nil, nil, nil, "Ⓐ New Game\nⒷ Dismiss")
+    self.endGameDialog = endGameDialog
     endGameDialog:setButtonCallbacks(
         -- a button clicked
         function ()
-            self:newGame(self.isUserWhite, false)
+            -- same kind of game again (two-player games start with white)
+            self:newGame(self.twoPlayer or self.settings:get(SettingKeys.isUserWhite) ~= false, false)
             endGameDialog:dismiss()
         end,
 
@@ -623,26 +667,59 @@ function ChessViewModel:showEndGameDialog(status)
     endGameDialog:show()
 end
 
+-- new game: against the computer (then pick a side) or two players
+---@return Dialog
+function ChessViewModel:showNewGameDialog()
+    local dialog = Dialog(200, 120, nil, 130, "New Game", nil, "Ⓐ vs Computer\nⒷ Two Players")
+    dialog:setOffsets(nil, nil, 15, 45, 60, 70)
+    dialog:setButtonCallbacks(
+        function ()
+            dialog:dismiss()
+            self.lastDialog = self:showChooseColorDialog()
+        end,
+        function ()
+            dialog:dismiss()
+            self:startTwoPlayerGame()
+        end
+    )
+    dialog:show()
+    return dialog
+end
+
+function ChessViewModel:startTwoPlayerGame()
+    self.twoPlayer = true
+    self.settings:set(SettingKeys.twoPlayer, true)
+    self.settings:save()
+    self:newGame(true, false)
+end
+
+---@param isUserWhite boolean
+function ChessViewModel:startComputerGame(isUserWhite)
+    self.twoPlayer = false
+    self.settings:set(SettingKeys.twoPlayer, false)
+    self.settings:set(SettingKeys.isUserWhite, isUserWhite)
+    self.settings:save()
+    self:newGame(isUserWhite, false)
+end
+
+---@return Dialog
 function ChessViewModel:showChooseColorDialog()
     local chooseColorDialog = Dialog(200, 120, nil, 130, "Choose Side", nil, "Ⓐ White Pieces\nⒷ Black Pieces")
     chooseColorDialog:setOffsets(nil, nil, 15, 45, 60, 70)
     chooseColorDialog:setButtonCallbacks(
         -- a button clicked
         function ()
-            self.settings:set(SettingKeys.isUserWhite, true)
-            self.settings:save()
-            self:newGame(true, false)
+            self:startComputerGame(true)
             chooseColorDialog:dismiss()
         end,
 
         -- b button clicked
         function ()
-            self.settings:set(SettingKeys.isUserWhite, false)
-            self.settings:save()
-            self:newGame(false, false)
+            self:startComputerGame(false)
             chooseColorDialog:dismiss()
         end
     )
     chooseColorDialog:show()
+    return chooseColorDialog
 end
 

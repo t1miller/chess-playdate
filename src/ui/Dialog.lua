@@ -102,8 +102,14 @@ function Dialog:setTitleAndDescription(isUserWhite, status)
         self.title = "Checkmate!"
         self.description = iif(isUserWhite,  "Black won", "White won")
     elseif status == GAME_STATUS.USER_WON then
-        self.title = "Checkmate"
+        self.title = "Checkmate!"
         self.description = iif(isUserWhite, "White won", "Black won")
+    elseif status == GAME_STATUS.WHITE_WON then
+        self.title = "Checkmate!"
+        self.description = "White won"
+    elseif status == GAME_STATUS.BLACK_WON then
+        self.title = "Checkmate!"
+        self.description = "Black won"
     elseif status == GAME_STATUS.DRAW_BY_REPETITION then
         self.title = "Draw!"
         self.description = "Threefold repetition"

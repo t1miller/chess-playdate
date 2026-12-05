@@ -2,7 +2,8 @@
 -- I like to keep my settings keys global and descriptive.
 SettingKeys = {
 	difficulty = "difficulty",
-	isUserWhite = "isUserWhite"
+	isUserWhite = "isUserWhite",
+	twoPlayer = "twoPlayer",
 }
 
 local store = playdate.datastore

@@ -63,6 +63,12 @@ local function startAppGame(isUserWhite)
     if vm == nil then
         vm = ChessViewModel()
     end
+    if vm.twoPlayer then
+        -- back to playing the computer after a two-player test
+        waitForGameReady()
+        vm.twoPlayer = false
+        vm:newGame(isUserWhite, false)
+    end
     if vm.isUserWhite ~= isUserWhite or vm.isGameReady then
         waitForGameReady()
         vm:newGame(isUserWhite, false)
@@ -387,4 +393,84 @@ SimTest.add("app: a hint from the engine blocks moves while it thinks", function
     SimTest.waitUntil(function() return not vm.chessGame:isThinking() end, 10, "hint")
     local hint = assert(vm.chessGame.hint, "a hint was found")
     SimTest.expectEq(vm.boardGrid:getSelected(), hint:sub(1, 2), "hint's piece is picked up")
+end)
+
+-- a two-player (pass and play) game, started the way the menu does
+local function startTwoPlayerGame()
+    startAppGame(true)
+    vm:startTwoPlayerGame()
+    waitForGameReady()
+end
+
+-- after a move in a two-player game: the piece lands, then the board turns
+local function waitForFlip()
+    SimTest.waitUntil(function() return not vm.computerStartPending end, 5, "board to turn")
+    SimTest.waitFrames(15)
+end
+
+SimTest.add("app: two players take turns and the board turns each move", function()
+    startTwoPlayerGame()
+    SimTest.expect(vm.twoPlayer and vm.chessGame.twoPlayer, "two-player game")
+    SimTest.expectEq(vm.boardGrid:getPieceAt(8, 1), "R", "white at the bottom first")
+
+    userMove("e2", "e4")
+    waitForFlip()
+    SimTest.expect(not vm.isUserWhite, "board turned to black")
+    SimTest.expectEq(vm.boardGrid:getPieceAt(8, 1), "r", "black at the bottom")
+    SimTest.expectEq(vm.history:length(), 1, "no computer move")
+    SimTest.screenshot("08_two_players_black_to_move")
+
+    userMove("e7", "e5")
+    waitForFlip()
+    SimTest.expect(vm.isUserWhite, "board turned back to white")
+    SimTest.expectEq(vm.history:length(), 2, "still no computer move")
+    SimTest.waitFrames(40)
+    SimTest.expectEq(vm.history:length(), 2, "the computer never joins in")
+
+    vm:undoMove()
+    SimTest.waitFrames(15)
+    SimTest.expectEq(vm.history:length(), 1, "undo takes back one move")
+    SimTest.expect(not vm.isUserWhite, "and turns the board back to black")
+end)
+
+SimTest.add("app: two-player checkmate names the winner", function()
+    startTwoPlayerGame()
+    for _, m in ipairs({ { "f2", "f3" }, { "e7", "e5" }, { "g2", "g4" }, { "d8", "h4" } }) do
+        userMove(m[1], m[2])
+        waitForFlip()
+    end
+    SimTest.expectEq(vm.chessGame:getStatus(), GAME_STATUS.BLACK_WON, "fool's mate: black won")
+    SimTest.expect(vm.chessGame:isGameOver(), "game over")
+end)
+
+SimTest.add("app: a two-player game is saved and loaded as one", function()
+    startTwoPlayerGame()
+    userMove("d2", "d4")
+    waitForFlip()
+    vm:saveGame()
+    vm.twoPlayer = false
+    vm.gameSave = GameSave()
+    SimTest.expect(vm:loadPrevGame(), "loaded")
+    SimTest.expect(vm.twoPlayer and vm.chessGame.twoPlayer, "still a two-player game")
+    SimTest.expect(not vm.isUserWhite, "black to move at the bottom")
+    SimTest.expect(not vm.chessGame:isComputersTurn(), "no computer turn")
+end)
+
+SimTest.add("app: the new game dialog offers the computer or two players", function()
+    startAppGame(true)
+    -- B: two players
+    local dialog = vm:showNewGameDialog()
+    dialog.dialogBoxInputHandler.BButtonDown()
+    waitForGameReady()
+    SimTest.expect(vm.twoPlayer, "two players chosen")
+    SimTest.expect(not dialog:isShowing(), "dialog closed")
+    -- A: the computer, then B: play black
+    dialog = vm:showNewGameDialog()
+    dialog.dialogBoxInputHandler.AButtonDown()
+    local sideDialog = assert(vm.lastDialog, "side dialog shown")
+    SimTest.expect(sideDialog:isShowing(), "asks which side")
+    sideDialog.dialogBoxInputHandler.BButtonDown()
+    waitForGameReady()
+    SimTest.expect(not vm.twoPlayer and not vm.isUserWhite, "playing the computer as black")
+    SimTest.expect(not sideDialog:isShowing(), "side dialog closed")
 end)
