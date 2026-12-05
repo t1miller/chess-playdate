@@ -11,7 +11,7 @@ import 'helper/Utils'
 import 'helper/SoundHelper'
 import 'helper/Settings'
 import 'helper/GameSave'
-import 'engine/LuaJester'
+import 'game/ChessGame'
 
 
 local DEBUG <const> = false
@@ -120,12 +120,12 @@ function ChessViewModel:newGame(isUserWhite, gameJustLaunched)
             --     ["q"] = 3,
             --     ["Q"] = 6,
             -- })
-            -- self:showEndGameDialog(GAME_STATE.USER_WON)
+            -- self:showEndGameDialog(GAME_STATUS.USER_WON)
 
+            playGameStartSound()
             if not loadedGame and not self.isUserWhite then
                 self:getComputersMove()
             end
-            playSoundGameState(self.chessGame:getState())
             self.isGameReady = true
         end
     )
@@ -148,9 +148,9 @@ function ChessViewModel:getComputersMove()
             self.capturedPieces:addPieces(self.chessGame:getMissingPieces())
             self.moveGrid:updateMoveGrid(self.chessGame:getPGNMoves(), not self.isUserWhite)
             self.progressBar:hide()
-            playSoundGameState(self.chessGame:getState())
+            playSoundForGame(self.chessGame)
             if self.chessGame:isGameOver() then
-                self:showEndGameDialog(self.chessGame:getState())
+                self:showEndGameDialog(self.chessGame:getStatus())
                 return
             end
         end
@@ -180,7 +180,7 @@ function ChessViewModel:gameStateMachine()
     self.capturedPieces:addPieces(self.chessGame:getMissingPieces(self.boardGrid:getVisibleBoard()))
     
     local didMove = self:getUsersMove()
-    playSoundGameState(self.chessGame:getState())
+    playSoundForGame(self.chessGame)
     if not didMove then
         return
     end
@@ -221,7 +221,7 @@ function ChessViewModel:saveGame()
         return
     end
 
-    if self.chessGame:getState() == GAME_STATE.NEW_GAME then
+    if self.chessGame:getStatus() == GAME_STATUS.NEW_GAME then
         -- nothing worth resuming (e.g. undid back to the start)
         self.gameSave:delete()
         return
@@ -261,7 +261,7 @@ function ChessViewModel:setupInputHandler()
             end
         
             if self.chessGame:isGameOver() then
-                self:showEndGameDialog(self.chessGame:getState())
+                self:showEndGameDialog(self.chessGame:getStatus())
                 return
             end
         
@@ -311,7 +311,7 @@ function ChessViewModel:setupMenu()
     end)
 end
 
-function ChessViewModel:showEndGameDialog(state)
+function ChessViewModel:showEndGameDialog(status)
     local endGameDialog = Dialog(200, 120, nil, nil, nil, nil, "Ⓐ New Game\nⒷ Dismiss")
     endGameDialog:setButtonCallbacks(
         -- a button clicked
@@ -325,7 +325,7 @@ function ChessViewModel:showEndGameDialog(state)
             endGameDialog:dismiss()
         end
     )
-    endGameDialog:setTitleAndDescription(self.isUserWhite, state)
+    endGameDialog:setTitleAndDescription(self.isUserWhite, status)
     endGameDialog:show()
 end
 

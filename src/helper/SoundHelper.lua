@@ -46,31 +46,36 @@ local function playSound(name)
     end
 end
 
-function playSoundGameState(state)
-    if state == GAME_STATE.CHECK then
-        playSound(SOUND_NAMES.CHECK)
-    elseif state == GAME_STATE.NEW_GAME then
-        playSound(SOUND_NAMES.GAME_START)
-    elseif state == GAME_STATE.USER_MOVED then
-        playSound(SOUND_NAMES.MOVE_USER)
-    elseif state == GAME_STATE.COMPUTER_MOVED then
-        playSound(SOUND_NAMES.MOVE_OPPONENT)
-    elseif state == GAME_STATE.CASTLED then
-        playSound(SOUND_NAMES.CASTLE)
-    elseif state == GAME_STATE.CAPTURED then
-        playSound(SOUND_NAMES.CAPTURE)
-    elseif state == GAME_STATE.PROMOTED then
-        playSound(SOUND_NAMES.PROMOTE)
-    elseif state == GAME_STATE.USER_IN_CHECK then
+function playGameStartSound()
+    playSound(SOUND_NAMES.GAME_START)
+end
+
+-- play the sound for whatever the last action in the game did
+function playSoundForGame(chessGame)
+    if chessGame:wasIllegalMoveIntoCheck() then
         playSound(SOUND_NAMES.USER_IN_CHECK)
-    elseif state == GAME_STATE.COMPUTER_WON or 
-           state == GAME_STATE.USER_WON or 
-           state == GAME_STATE.DRAW or
-           state == GAME_STATE.DRAW_BY_REPITITION or 
-           state == GAME_STATE.INSUFFICIENT_MATERIAL or 
-           state == GAME_STATE.STALEMATE or 
-           state == GAME_STATE.RESIGN then
+        return
+    end
+
+    local move = chessGame:getLastMove()
+    if move == nil then
+        return
+    end
+
+    if chessGame:isGameOver() then
         playSound(SOUND_NAMES.GAME_END)
+    elseif move.check then
+        playSound(SOUND_NAMES.CHECK)
+    elseif move.promoted then
+        playSound(SOUND_NAMES.PROMOTE)
+    elseif move.castled then
+        playSound(SOUND_NAMES.CASTLE)
+    elseif move.captured then
+        playSound(SOUND_NAMES.CAPTURE)
+    elseif move.byUser then
+        playSound(SOUND_NAMES.MOVE_USER)
+    else
+        playSound(SOUND_NAMES.MOVE_OPPONENT)
     end
 end
 

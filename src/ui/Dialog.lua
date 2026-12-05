@@ -65,26 +65,26 @@ function Dialog:setButtonCallbacks(aButtonCallback, bButtonCallback)
 	}
 end
 
-function Dialog:setTitleAndDescription(isUserWhite, state)
-    if state == GAME_STATE.COMPUTER_WON then
+function Dialog:setTitleAndDescription(isUserWhite, status)
+    if status == GAME_STATUS.COMPUTER_WON then
         self.title = "Checkmate!"
         self.description = iif(isUserWhite,  "Black won", "White won")
-    elseif state == GAME_STATE.USER_WON then
+    elseif status == GAME_STATUS.USER_WON then
         self.title = "Checkmate"
         self.description = iif(isUserWhite, "White won", "Black won")
-    elseif state == GAME_STATE.DRAW_BY_REPITITION then
+    elseif status == GAME_STATUS.DRAW_BY_REPETITION then
         self.title = "Draw!"
-        self.description = "Threefold repitition"
-    elseif state == GAME_STATE.DRAW then
+        self.description = "Threefold repetition"
+    elseif status == GAME_STATUS.DRAW then
         self.title = "Draw!"
         self.description = ""
-    elseif state == GAME_STATE.INSUFFICIENT_MATERIAL then
+    elseif status == GAME_STATUS.INSUFFICIENT_MATERIAL then
         self.title = "Draw!"
         self.description = "Insufficient material"
-    elseif state == GAME_STATE.STALEMATE then
+    elseif status == GAME_STATUS.STALEMATE then
         self.title = "Stalemate!"
         self.description = ""
-    elseif state == GAME_STATE.RESIGN then
+    elseif status == GAME_STATUS.RESIGN then
         self.title = iif(isUserWhite,"Black Resigned!", "White Resigned!")
         self.description = iif(isUserWhite, "White won", "Black won")
     end
