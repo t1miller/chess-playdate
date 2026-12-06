@@ -4,12 +4,12 @@
 // keep a connection open, so it polls these endpoints; only the Worker
 // talks to lichess.org.
 //
-//   POST   /lichess/link    {bot?}          -> {code, url, expiresAt}   start linking
+//   POST   /lichess/link                    -> {code, url, expiresAt}   start linking
 //   GET    /l/:code              (no auth)  -> redirect to lichess.org to approve
 //   GET    /lichess/callback     (no auth)  -> lichess.org sends the browser back here
-//   GET    /lichess/me                      -> {linked, username, expiresAt, bot}
+//   GET    /lichess/me                      -> {linked, username, expiresAt}
 //   DELETE /lichess/link                    -> {ok}   unlink (and revoke the token)
-//   GET    /lichess/games                   -> {username, bot, games: [GameView], challenges: [Challenge]}
+//   GET    /lichess/games                   -> {username, games: [GameView], challenges: [Challenge]}
 //   GET    /lichess/games/:id?since=N       -> GameView + {since, moves}
 //   POST   /lichess/games/:id/moves         {ply, uci} -> GameView + {since, moves}
 //   POST   /lichess/games/:id/resign        -> GameView
@@ -18,12 +18,6 @@
 //   POST   /lichess/seek                    {days} | {minutes, increment}, {rated} -> SeekResult
 //   POST   /lichess/challenge               {username, days | minutes+increment, color, rated} -> ChallengeResult
 //   POST   /lichess/challenges/:id/accept|decline|cancel -> {ok, gameId?}
-//   GET    /lichess/bots?perf=blitz         -> {me: {rating, provisional}, bots: [{username, rating}]}  BOT accounts only
-//
-// A BOT account (linked with {bot: true}, which asks for the bot:play
-// scope) plays through Lichess's Bot API instead: the same game, move,
-// resign and abort calls under /api/bot/. Bots can't seek, so they find
-// opponents by challenging other bots online (/lichess/bots).
 //
 // Game ids are "li_" + the Lichess game id. Lichess's rules: the Board API
 // plays correspondence, rapid and classical (seeks), and blitz only in
@@ -49,7 +43,6 @@ interface Player {
 
 const CLIENT_ID = "chess-playdate";
 const SCOPES = "board:play challenge:read challenge:write";
-const BOT_SCOPES = "bot:play challenge:read challenge:write";
 const USER_AGENT = "chess-playdate/1.0 (Playdate chess game; +https://github.com/t1miller/chess-playdate)";
 const LINK_CODE_MS = 10 * 60 * 1000;
 // how long a real-time seek or challenge is held open per request (the
@@ -211,13 +204,6 @@ interface Link {
   username: string;
   token: string;
   expiresAt: number;
-  // a BOT account: games go through the Bot API
-  bot: boolean;
-}
-
-// the Board API's or the Bot API's game calls
-function gameApi(link: Link): string {
-  return link.bot ? "/api/bot" : "/api/board";
 }
 
 interface LinkRow {
@@ -226,7 +212,6 @@ interface LinkRow {
   username: string;
   token_enc: string;
   expires_at: number;
-  bot: number;
 }
 
 async function findLink(env: LichessEnv, player: Player): Promise<LinkRow | null> {
@@ -246,17 +231,13 @@ async function requireLink(env: LichessEnv, player: Player, now: number): Promis
     username: row.username,
     token: await decryptToken(env, row.token_enc),
     expiresAt: row.expires_at,
-    bot: row.bot === 1,
   };
 }
 
 // ---------- linking
 
-async function startLink(request: Request, url: URL, env: LichessEnv, player: Player, now: number): Promise<Response> {
+async function startLink(url: URL, env: LichessEnv, player: Player, now: number): Promise<Response> {
   await tokenKey(env); // fail early if the server isn't set up
-  // the body is optional: {bot: true} links a BOT account
-  const text = await request.text();
-  const bot = text.trim() !== "" && (await readBody(new Request(request.url, { method: "POST", body: text }))).bot === true;
   await env.DB.prepare("DELETE FROM lichess_link_codes WHERE player_id = ? OR expires_at < ?").bind(player.id, now).run();
   const verifier = randomString(ID_LETTERS, 64);
   const state = randomString(ID_LETTERS, 32);
@@ -265,8 +246,8 @@ async function startLink(request: Request, url: URL, env: LichessEnv, player: Pl
     const code = randomString(CODE_LETTERS, 4);
     try {
       await env.DB.prepare(
-        "INSERT INTO lichess_link_codes (code, player_id, verifier, state, expires_at, bot) VALUES (?, ?, ?, ?, ?, ?)",
-      ).bind(code, player.id, verifier, state, expiresAt, bot ? 1 : 0).run();
+        "INSERT INTO lichess_link_codes (code, player_id, verifier, state, expires_at) VALUES (?, ?, ?, ?, ?)",
+      ).bind(code, player.id, verifier, state, expiresAt).run();
       return json({ code, url: `${url.origin}/l/${code}`, expiresAt });
     } catch (e) {
       if (attempt < 8 && String(e).includes("UNIQUE")) continue;
@@ -289,7 +270,7 @@ function page(title: string, text: string, status = 200): Response {
 async function linkRedirect(url: URL, env: LichessEnv, code: string, now: number): Promise<Response> {
   const row = await env.DB.prepare("SELECT * FROM lichess_link_codes WHERE code = ? AND expires_at > ?")
     .bind(code.toUpperCase(), now)
-    .first<{ verifier: string; state: string; bot: number }>();
+    .first<{ verifier: string; state: string }>();
   if (!row) {
     return page("That code has expired", "Start again from the Lichess tab on your Playdate to get a new one.", 404);
   }
@@ -300,7 +281,7 @@ async function linkRedirect(url: URL, env: LichessEnv, code: string, now: number
     redirect_uri: `${url.origin}/lichess/callback`,
     code_challenge_method: "S256",
     code_challenge: challenge,
-    scope: row.bot === 1 ? BOT_SCOPES : SCOPES,
+    scope: SCOPES,
     state: row.state,
   });
   return Response.redirect(`${host(env)}/oauth?${params}`, 302);
@@ -311,7 +292,7 @@ async function linkCallback(url: URL, env: LichessEnv, now: number): Promise<Res
   const state = url.searchParams.get("state") ?? "";
   const row = await env.DB.prepare("SELECT * FROM lichess_link_codes WHERE state = ? AND expires_at > ?")
     .bind(state, now)
-    .first<{ code: string; player_id: string; verifier: string; bot: number }>();
+    .first<{ code: string; player_id: string; verifier: string }>();
   if (!row) return page("That link has expired", "Start again from the Lichess tab on your Playdate.", 400);
   if (url.searchParams.get("error")) {
     await env.DB.prepare("DELETE FROM lichess_link_codes WHERE code = ?").bind(row.code).run();
@@ -331,21 +312,14 @@ async function linkCallback(url: URL, env: LichessEnv, now: number): Promise<Res
   const { access_token: token, expires_in: expiresIn } = (await tokenRes.json()) as { access_token: string; expires_in: number };
   const accountRes = await lichessFetch(env, "/api/account", { token });
   if (!accountRes.ok) return page("Not linked", "Couldn't read your Lichess account. Try again from your Playdate.", 502);
-  const account = (await accountRes.json()) as { id: string; username: string; title?: string };
-  const isBot = account.title === "BOT";
-  if (row.bot === 1 && !isBot) {
-    await env.DB.prepare("DELETE FROM lichess_link_codes WHERE code = ?").bind(row.code).run();
-    return page("Not a bot account", `${account.username} isn't a Lichess BOT account. Upgrade it first (see tests/rating/LICHESS.md), then link again.`, 400);
-  }
+  const account = (await accountRes.json()) as { id: string; username: string };
   await env.DB.batch([
     env.DB.prepare(
-      `INSERT INTO lichess_links (player_id, lichess_id, username, token_enc, expires_at, created_at, bot)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO lichess_links (player_id, lichess_id, username, token_enc, expires_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT(player_id) DO UPDATE SET lichess_id = excluded.lichess_id, username = excluded.username,
-         token_enc = excluded.token_enc, expires_at = excluded.expires_at, created_at = excluded.created_at,
-         bot = excluded.bot`,
-    ).bind(row.player_id, account.id, account.username, await encryptToken(env, token), now + expiresIn * 1000, now,
-      isBot ? 1 : 0),
+         token_enc = excluded.token_enc, expires_at = excluded.expires_at, created_at = excluded.created_at`,
+    ).bind(row.player_id, account.id, account.username, await encryptToken(env, token), now + expiresIn * 1000, now),
     env.DB.prepare("DELETE FROM lichess_link_codes WHERE code = ?").bind(row.code),
   ]);
   return page(`Linked as ${account.username}`, "All set. Go back to your Playdate: your Lichess games are on the Lichess tab.");
@@ -354,7 +328,7 @@ async function linkCallback(url: URL, env: LichessEnv, now: number): Promise<Res
 async function me(env: LichessEnv, player: Player, now: number): Promise<Response> {
   const row = await findLink(env, player);
   if (!row || row.expires_at <= now) return json({ linked: false });
-  return json({ linked: true, username: row.username, expiresAt: row.expires_at, bot: row.bot === 1 });
+  return json({ linked: true, username: row.username, expiresAt: row.expires_at });
 }
 
 async function unlink(env: LichessEnv, player: Player, now: number): Promise<Response> {
@@ -501,7 +475,7 @@ function lichessId(id: string): string {
 // the game as it stands: the first line of its Board API stream
 async function fetchGame(env: LichessEnv, link: Link, id: string): Promise<GameFull> {
   const abort = new AbortController();
-  const res = await call(env, link, "GET", `${gameApi(link)}/game/stream/${lichessId(id)}`, undefined,
+  const res = await call(env, link, "GET", `/api/board/game/stream/${lichessId(id)}`, undefined,
     { headers: { accept: "application/x-ndjson" }, signal: abort.signal });
   let full: GameFull | null = null;
   await readLines(res, 10_000, (line) => {
@@ -608,7 +582,6 @@ async function listGames(env: LichessEnv, link: Link, now: number): Promise<Resp
   const standard = (c: ChallengeJson) => c.variant.key === "standard" && (!c.initialFen || c.initialFen === "startpos");
   return json({
     username: link.username,
-    bot: link.bot,
     games,
     challenges: [
       ...challenges.in.filter(standard).map((c) => challengeView(c, "in")),
@@ -636,7 +609,7 @@ async function postMove(request: Request, env: LichessEnv, link: Link, id: strin
     throw new HttpError(400, check.error, check.error === "illegal_move" ? `${uci} isn't legal here` : "moves look like e2e4");
   }
   try {
-    await call(env, link, "POST", `${gameApi(link)}/game/${lichessId(id)}/move/${check.uci}`);
+    await call(env, link, "POST", `/api/board/game/${lichessId(id)}/move/${check.uci}`);
   } catch (e) {
     // e.g. the opponent moved or resigned meanwhile: send the latest
     if (e instanceof HttpError && e.code === "lichess_rejected") {
@@ -663,11 +636,10 @@ async function postMove(request: Request, env: LichessEnv, link: Link, id: strin
 async function gameAction(request: Request, env: LichessEnv, link: Link, id: string, action: string, now: number): Promise<Response> {
   const gid = lichessId(id);
   if (action === "resign") {
-    await call(env, link, "POST", `${gameApi(link)}/game/${gid}/resign`);
+    await call(env, link, "POST", `/api/board/game/${gid}/resign`);
   } else if (action === "abort") {
-    await call(env, link, "POST", `${gameApi(link)}/game/${gid}/abort`);
+    await call(env, link, "POST", `/api/board/game/${gid}/abort`);
   } else if (action === "draw") {
-    if (link.bot) throw new HttpError(400, "bad_request", "bots don't offer or answer draws here");
     const body = await readBody(request);
     const answer = body.action === "offer" || body.action === "accept" ? "yes" : body.action === "decline" ? "no" : null;
     if (!answer) throw new HttpError(400, "bad_request", "action is offer, accept or decline");
@@ -712,7 +684,6 @@ async function playingIds(env: LichessEnv, link: Link): Promise<Set<string>> {
 // for up to HOLD_MS: {matched: true, gameId} if someone took it, else
 // {matched: false} and the Playdate asks again.
 async function seek(request: Request, env: LichessEnv, link: Link): Promise<Response> {
-  if (link.bot) throw new HttpError(400, "bot_cant_seek", "Lichess doesn't pair bots; challenge one instead");
   const body = await readBody(request);
   const tc = timeControl(body, false);
   const rated = body.rated === true;
@@ -754,11 +725,7 @@ async function challenge(request: Request, env: LichessEnv, link: Link): Promise
   }), { signal: abort.signal, headers: { accept: "application/x-ndjson" } });
   let id: string | null = null;
   let done: string | null = null;
-  // a shorter hold if asked (the Playdate's connection may not last the
-  // full HOLD_MS); an unanswered challenge is withdrawn when it ends
-  const hold = typeof body.holdSeconds === "number" && body.holdSeconds >= 1
-    ? Math.min(holdMs(env), body.holdSeconds * 1000) : holdMs(env);
-  const why = await readLines(res, hold, (line) => {
+  const why = await readLines(res, holdMs(env), (line) => {
     const l = line as { id?: string; challenge?: { id: string }; done?: string };
     if (l.challenge?.id) id = l.challenge.id;
     else if (l.id && !id) id = l.id;
@@ -769,19 +736,8 @@ async function challenge(request: Request, env: LichessEnv, link: Link): Promise
     return false;
   }, abort);
   if (done === "accepted" && id) return json({ status: "accepted", gameId: ID_PREFIX + id });
-  if (done === "declined" && id) return json({ status: "declined", reason: await declineReason(env, link, id) });
   if (done) return json({ status: done });
   return json({ status: why === "timeout" ? "not_accepted" : "ended" });
-}
-
-// why a challenge was declined ("timeControl", "noBot", ...), or null
-async function declineReason(env: LichessEnv, link: Link, id: string): Promise<string | null> {
-  try {
-    const c = await callJson<{ declineReasonKey?: string; declineReason?: string }>(env, link, "GET", `/api/challenge/${id}/show`);
-    return c.declineReasonKey ?? c.declineReason ?? null;
-  } catch {
-    return null;
-  }
 }
 
 async function challengeAction(env: LichessEnv, link: Link, id: string, action: string): Promise<Response> {
@@ -791,27 +747,6 @@ async function challengeAction(env: LichessEnv, link: Link, id: string, action: 
   await call(env, link, "POST", `/api/challenge/${id}/${action}`);
   // an accepted challenge becomes a game with the same id
   return json({ ok: true, gameId: action === "accept" ? ID_PREFIX + id : null });
-}
-
-// The bots online now, with their ratings in one pool (?perf=blitz|rapid|
-// classical, default rapid), for a BOT account to challenge; and this
-// account's own rating there.
-async function listBots(url: URL, env: LichessEnv, link: Link): Promise<Response> {
-  if (!link.bot) throw new HttpError(400, "not_a_bot", "only BOT accounts can list bots to play");
-  const perfParam = url.searchParams.get("perf") ?? "rapid";
-  const perf = ["bullet", "blitz", "rapid", "classical"].includes(perfParam) ? perfParam : "rapid";
-  const account = await callJson<{ perfs?: Record<string, { rating?: number; prov?: boolean }> }>(env, link, "GET", "/api/account");
-  const abort = new AbortController();
-  const res = await call(env, link, "GET", "/api/bot/online?nb=100", undefined,
-    { headers: { accept: "application/x-ndjson" }, signal: abort.signal });
-  const bots: { username: string; rating: number | null }[] = [];
-  await readLines(res, 10_000, (line) => {
-    const u = line as { id?: string; username?: string; perfs?: Record<string, { rating?: number }> };
-    if (u.username && u.id !== link.lichessId) bots.push({ username: u.username, rating: u.perfs?.[perf]?.rating ?? null });
-    return false;
-  }, abort);
-  const mine = account.perfs?.[perf];
-  return json({ me: { rating: mine?.rating ?? null, provisional: mine?.prov === true }, bots });
 }
 
 // ---------- routing
@@ -827,7 +762,7 @@ export async function handleLichess(request: Request, url: URL, env: LichessEnv,
   parts: string[], now: number): Promise<Response> {
   const method = request.method;
   const [, a, b, c] = parts;
-  if (a === "link" && parts.length === 2 && method === "POST") return startLink(request, url, env, player, now);
+  if (a === "link" && parts.length === 2 && method === "POST") return startLink(url, env, player, now);
   if (a === "link" && parts.length === 2 && method === "DELETE") return unlink(env, player, now);
   if (a === "me" && parts.length === 2 && method === "GET") return me(env, player, now);
 
@@ -841,6 +776,5 @@ export async function handleLichess(request: Request, url: URL, env: LichessEnv,
   if (a === "seek" && parts.length === 2 && method === "POST") return seek(request, env, link);
   if (a === "challenge" && parts.length === 2 && method === "POST") return challenge(request, env, link);
   if (a === "challenges" && parts.length === 4 && method === "POST") return challengeAction(env, link, b, c);
-  if (a === "bots" && parts.length === 2 && method === "GET") return listBots(url, env, link);
   throw new HttpError(404, "not_found", "no such endpoint");
 }

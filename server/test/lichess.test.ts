@@ -10,8 +10,7 @@ interface FakeGame {
 }
 
 class FakeLichess {
-  tokens = new Map<string, { id: string; username: string; title?: string }>();
-  botsOnline: { id: string; username: string; perfs: Record<string, { rating: number }> }[] = [];
+  tokens = new Map<string, { id: string; username: string }>();
   codes = new Map<string, { verifier: string; token: string }>();
   games = new Map<string, FakeGame>();
   moves: string[] = [];          // moves posted: "id uci"
@@ -53,13 +52,7 @@ class FakeLichess {
     }
     if (!user) return Response.json({ error: "No such token" }, { status: 401 });
 
-    if (path === "/api/account") {
-      return Response.json({ id: user.id, username: user.username, title: user.title, perfs: { rapid: { rating: 1750 } } });
-    }
-    if (path === "/api/bot/online") {
-      if (user.title !== "BOT") return Response.json({ error: "not a bot" }, { status: 400 });
-      return streamOf(this.botsOnline.map((b) => JSON.stringify(b) + "\n"), false, req.signal);
-    }
+    if (path === "/api/account") return Response.json({ id: user.id, username: user.username });
     if (path === "/api/account/playing") {
       const nowPlaying = [...this.games.values()].filter((g) => ["created", "started"].includes(g.full.state.status)).map((g) => {
         const white = g.full.white.id === user.id;
@@ -77,26 +70,21 @@ class FakeLichess {
     if (path === "/api/challenge" && req.method === "GET") {
       return Response.json({ in: this.challengesIn, out: this.challengesOut });
     }
-    let m = path.match(/^\/api\/(?:board|bot)\/game\/stream\/(\w+)$/);
-    // a bot uses only the Bot API, a person only the Board API
-    const api = path.match(/^\/api\/(board|bot)\//)?.[1];
-    if (api && api !== (user.title === "BOT" ? "bot" : "board") && path !== "/api/board/seek") {
-      return Response.json({ error: `wrong API for this account: ${api}` }, { status: 400 });
-    }
+    let m = path.match(/^\/api\/board\/game\/stream\/(\w+)$/);
     if (m) {
       const game = this.games.get(m[1]);
       if (!game) return Response.json({ error: "Not found" }, { status: 404 });
       // the first line, then a stream that never ends (like the real one)
       return streamOf([JSON.stringify(game.full) + "\n"], true, req.signal);
     }
-    m = path.match(/^\/api\/(?:board|bot)\/game\/(\w+)\/move\/(\w+)$/);
+    m = path.match(/^\/api\/board\/game\/(\w+)\/move\/(\w+)$/);
     if (m) {
       const game = this.games.get(m[1])!;
       this.moves.push(`${m[1]} ${m[2]}`);
       game.full.state.moves = (game.full.state.moves + " " + m[2]).trim();
       return Response.json({ ok: true });
     }
-    m = path.match(/^\/api\/(?:board|bot)\/game\/(\w+)\/(resign|abort)$/);
+    m = path.match(/^\/api\/board\/game\/(\w+)\/(resign|abort)$/);
     if (m) {
       this.actions.push(`${m[2]} ${m[1]}`);
       const game = this.games.get(m[1])!;
@@ -119,8 +107,6 @@ class FakeLichess {
       }
       return streamOf(["\n"], true, req.signal);
     }
-    m = path.match(/^\/api\/challenge\/(\w+)\/show$/);
-    if (m) return Response.json({ id: m[1], status: "declined", declineReasonKey: "timeControl" });
     m = path.match(/^\/api\/challenge\/(\w+)\/(accept|decline|cancel)$/);
     if (m) {
       this.actions.push(`challenge ${m[2]} ${m[1]}`);
@@ -219,8 +205,8 @@ async function player(name: string): Promise<string> {
 }
 
 // the whole linking round trip, as the phone's browser does it
-async function link(token: string, lichessUser = "tester", bot = false): Promise<void> {
-  const started = await call("POST", "/lichess/link", token, bot ? { bot: true } : undefined);
+async function link(token: string, lichessUser = "tester"): Promise<void> {
+  const started = await call("POST", "/lichess/link", token);
   expect(started.status).toBe(200);
   expect(started.body.code).toMatch(/^[A-Z]{4}$/);
   expect(started.body.url).toBe(`https://chess.test/l/${started.body.code}`);
@@ -232,7 +218,7 @@ async function link(token: string, lichessUser = "tester", bot = false): Promise
   expect(oauth.origin + oauth.pathname).toBe("https://lichess.test/oauth");
   expect(oauth.searchParams.get("client_id")).toBe("chess-playdate");
   expect(oauth.searchParams.get("code_challenge_method")).toBe("S256");
-  expect(oauth.searchParams.get("scope")).toBe(`${bot ? "bot" : "board"}:play challenge:read challenge:write`);
+  expect(oauth.searchParams.get("scope")).toBe("board:play challenge:read challenge:write");
   expect(oauth.searchParams.get("redirect_uri")).toBe("https://chess.test/lichess/callback");
 
   // lichess.org approves and sends the browser back with a code; the fake
@@ -242,8 +228,7 @@ async function link(token: string, lichessUser = "tester", bot = false): Promise
     .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   expect(oauth.searchParams.get("code_challenge")).toBe(challenge);
   const accessToken = `lio_${lichessUser}`;
-  lichess.tokens.set(accessToken, { id: lichessUser, username: lichessUser === "tester" ? "Tester" : lichessUser,
-    title: bot ? "BOT" : undefined });
+  lichess.tokens.set(accessToken, { id: lichessUser, username: lichessUser === "tester" ? "Tester" : lichessUser });
   lichess.codes.set("authcode", { verifier: row!.verifier, token: accessToken });
   const back = await raw("GET", `/lichess/callback?code=authcode&state=${oauth.searchParams.get("state")}`);
   expect(back.status).toBe(200);
@@ -433,17 +418,10 @@ describe("finding games", () => {
     expect(live.body).toEqual({ status: "accepted", gameId: "li_Chal0001" });
     lichess.challengeAnswer = "declined";
     expect((await call("POST", "/lichess/challenge", t, { username: "friend", minutes: 10, increment: 0 })).body)
-      .toEqual({ status: "declined", reason: "timeControl" });
+      .toEqual({ status: "declined" });
     lichess.challengeAnswer = null;
     expect((await call("POST", "/lichess/challenge", t, { username: "friend", minutes: 10, increment: 0 })).body)
       .toEqual({ status: "not_accepted" });
-    // a shorter hold, when asked
-    env.LICHESS_HOLD_MS = "60000";
-    const started = Date.now();
-    expect((await call("POST", "/lichess/challenge", t, { username: "friend", minutes: 3, increment: 2, holdSeconds: 1 })).body)
-      .toEqual({ status: "not_accepted" });
-    expect(Date.now() - started).toBeLessThan(3_000);
-    env.LICHESS_HOLD_MS = "200";
     expect((await call("POST", "/lichess/challenge", t, { username: "no good!", days: 3 })).status).toBe(400);
   });
 
@@ -451,62 +429,5 @@ describe("finding games", () => {
     expect((await call("POST", "/lichess/challenges/Chal0009/accept", t)).body).toEqual({ ok: true, gameId: "li_Chal0009" });
     expect((await call("POST", "/lichess/challenges/Chal0008/decline", t)).body).toEqual({ ok: true, gameId: null });
     expect(lichess.actions).toEqual(["challenge accept Chal0009", "challenge decline Chal0008"]);
-  });
-});
-
-describe("BOT accounts", () => {
-  let t: string;
-  beforeEach(async () => {
-    t = await player("botrunner");
-    await link(t, "pdbot", true);
-  });
-
-  it("links as a bot", async () => {
-    expect((await call("GET", "/lichess/me", t)).body).toMatchObject({ linked: true, username: "pdbot", bot: true });
-  });
-
-  it("refuses to link an account that isn't a BOT as a bot", async () => {
-    const u = await player("someone");
-    const started = await call("POST", "/lichess/link", u, { bot: true });
-    const redirect = await raw("GET", `/l/${started.body.code}`);
-    const oauth = new URL(redirect.headers.get("location")!);
-    const row = await env.DB.prepare("SELECT verifier FROM lichess_link_codes WHERE code = ?").bind(started.body.code).first<{ verifier: string }>();
-    lichess.tokens.set("lio_person", { id: "person", username: "person" });
-    lichess.codes.set("code2", { verifier: row!.verifier, token: "lio_person" });
-    const back = await raw("GET", `/lichess/callback?code=code2&state=${oauth.searchParams.get("state")}`);
-    expect(back.status).toBe(400);
-    expect(await back.text()).toContain("BOT account");
-    expect((await call("GET", "/lichess/me", u)).body.linked).toBe(false);
-  });
-
-  it("plays and resigns through the Bot API", async () => {
-    lichess.addGame("BotGame1", "pdbot", "otherbot", "white", "rapid");
-    const g = await call("GET", "/lichess/games/li_BotGame1", t);
-    expect(g.body.yourTurn).toBe(true);
-    const moved = await call("POST", "/lichess/games/li_BotGame1/moves", t, { ply: 0, uci: "e2e4" });
-    expect(moved.status).toBe(200);
-    expect(lichess.moves).toEqual(["BotGame1 e2e4"]);
-    expect(lichess.requests).toContain("POST /api/bot/game/BotGame1/move/e2e4");
-    expect((await call("POST", "/lichess/games/li_BotGame1/resign", t)).body.result).toBe("black");
-    expect(lichess.requests).toContain("POST /api/bot/game/BotGame1/resign");
-  });
-
-  it("lists bots to challenge, and can't seek or answer draws", async () => {
-    lichess.botsOnline = [
-      { id: "pdbot", username: "pdbot", perfs: { rapid: { rating: 1700 } } },
-      { id: "otherbot", username: "OtherBot", perfs: { rapid: { rating: 1800 }, blitz: { rating: 1650 } } },
-    ];
-    expect((await call("GET", "/lichess/bots?perf=blitz", t)).body.bots).toEqual([{ username: "OtherBot", rating: 1650 }]);
-    const bots = await call("GET", "/lichess/bots", t);
-    expect(bots.body).toEqual({ me: { rating: 1750, provisional: false }, bots: [{ username: "OtherBot", rating: 1800 }] });
-    expect((await call("POST", "/lichess/seek", t, { minutes: 10, increment: 5 })).body.error).toBe("bot_cant_seek");
-    lichess.addGame("BotGame2", "pdbot", "otherbot", "white", "rapid");
-    expect((await call("POST", "/lichess/games/li_BotGame2/draw", t, { action: "offer" })).status).toBe(400);
-  });
-
-  it("only bots list bots", async () => {
-    const u = await player("person");
-    await link(u, "human");
-    expect((await call("GET", "/lichess/bots", u)).body.error).toBe("not_a_bot");
   });
 });

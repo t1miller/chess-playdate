@@ -58,7 +58,6 @@
 ---@field username string?
 ---@field games GameView[]
 ---@field challenges LichessChallenge[]
----@field bot boolean? the linked account is a Lichess BOT (see LichessBot)
 ---@field link {code: string, url: string, startedAt: integer}? a link the player is approving on their phone
 ---@field seeking table? the seek being repeated until someone takes it
 ---@field backoffUntil integer? Lichess asked us to slow down until then
@@ -149,7 +148,6 @@ function OnlineGames:load()
     if type(data.lichess) == "table" then
         self.lichess.linked = data.lichess.linked
         self.lichess.username = data.lichess.username
-        self.lichess.bot = data.lichess.bot == true
         self.lichess.games = type(data.lichess.games) == "table" and data.lichess.games or {}
     end
 end
@@ -176,8 +174,7 @@ function OnlineGames:save()
         inbox = self.inbox,
         games = keep,
         pendingMove = self.pendingMove,
-        lichess = { linked = self.lichess.linked, username = self.lichess.username, bot = self.lichess.bot,
-            games = self.lichess.games },
+        lichess = { linked = self.lichess.linked, username = self.lichess.username, games = self.lichess.games },
     })
 end
 
@@ -679,8 +676,7 @@ end
 -- Start linking: the server gives a code and an address for the player's
 -- phone; while `lichess.link` is set the lobby asks whether it's done.
 ---@param callback fun(link: table?, err: OnlineError?)
----@param bot boolean? link a Lichess BOT account
-function OnlineGames:startLichessLink(callback, bot)
+function OnlineGames:startLichessLink(callback)
     self.api:lichessLink(function(result, err)
         if result then
             self.lichess.link = { code = result.code, url = result.url, startedAt = self.clock() }
@@ -690,7 +686,7 @@ function OnlineGames:startLichessLink(callback, bot)
             self:failed(err, "starting the Lichess link")
         end
         callback(result, err)
-    end, bot)
+    end)
 end
 
 -- stop waiting for the phone
@@ -715,7 +711,6 @@ function OnlineGames:checkLichessLink()
                 self.lichess.link = nil
                 self.lichess.linked = true
                 self.lichess.username = result.username
-                self.lichess.bot = result.bot == true
                 self:save()
                 self.lastPoll.lichess = nil
                 self:notify("lichessChanged")
@@ -732,7 +727,6 @@ function OnlineGames:unlinkLichess(callback)
         if result then
             self.lichess.linked = false
             self.lichess.username = nil
-            self.lichess.bot = false
             self.lichess.games = {}
             self.lichess.challenges = {}
             self.lichess.seeking = nil
@@ -756,7 +750,6 @@ function OnlineGames:refreshLichess(callback)
         if result then
             self.lichess.linked = true
             self.lichess.username = result.username
-            self.lichess.bot = result.bot == true
             self.lichess.games = result.games or {}
             self.lichess.challenges = result.challenges or {}
             self:save()
