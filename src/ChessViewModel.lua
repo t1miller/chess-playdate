@@ -10,7 +10,6 @@ import 'ui/Dialog'
 import 'ui/DebugPanel'
 import 'ui/ChoiceDialog'
 import 'ui/LobbyScreen'
-import 'ui/BotScreen'
 import 'ui/OnlineStatus'
 import 'ui/ClockPanel'
 import 'game/ChessClock'
@@ -77,7 +76,6 @@ local USER_MOVE_LANDS_MS <const> = 300
 ---@field undoMenuItem _MenuItem? "undo move", or "game options" in an online game
 ---@field online OnlineGames online games and the lobby's lists
 ---@field lobby LobbyScreen
----@field botScreen BotScreen the Playdate playing Lichess as a bot, over the lobby
 ---@field onlineStatus OnlineStatus who you're playing and whose turn it is, beside the board
 ---@field onlineView GameView? the online game on the board, as the server last described it
 ---@field offlineNoticeShown boolean "can't reach the server" was shown since the last success
@@ -803,15 +801,8 @@ function ChessViewModel:setupOnline()
     self.about = AboutScreen()
     self.lobby = LobbyScreen(self.online, {
         openGame = function(id) self:openOnlineGame(id) end,
-        openBot = function() self:openBot() end,
         close = function() self:closeLobby() end,
     })
-    -- over the lobby, which stays open underneath (so the game on this
-    -- Playdate stays paused, as it is while the lobby shows)
-    self.botScreen = BotScreen(self.online, self.chessGame.book, function()
-        self.online:setMode("lobby")
-        self.lobby:refresh()
-    end)
     self.online:setListener({
         inboxChanged = function() self.lobby:refresh() end,
         lobbyChanged = function() self.lobby:refresh() end,
@@ -862,13 +853,6 @@ function ChessViewModel:showLobby()
         self.online:closeGame()
     end
     self.lobby:show()
-end
-
--- the lobby's "Play other bots": this Playdate plays Lichess as a bot
-function ChessViewModel:openBot()
-    -- the bot uses the engine: nothing else may search meanwhile
-    self.chessGame:stopThinking()
-    self.botScreen:show()
 end
 
 -- B in the lobby: back to the game on this Playdate
