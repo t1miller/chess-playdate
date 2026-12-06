@@ -437,6 +437,13 @@ describe("finding games", () => {
     lichess.challengeAnswer = null;
     expect((await call("POST", "/lichess/challenge", t, { username: "friend", minutes: 10, increment: 0 })).body)
       .toEqual({ status: "not_accepted" });
+    // a shorter hold, when asked
+    env.LICHESS_HOLD_MS = "60000";
+    const started = Date.now();
+    expect((await call("POST", "/lichess/challenge", t, { username: "friend", minutes: 3, increment: 2, holdSeconds: 1 })).body)
+      .toEqual({ status: "not_accepted" });
+    expect(Date.now() - started).toBeLessThan(3_000);
+    env.LICHESS_HOLD_MS = "200";
     expect((await call("POST", "/lichess/challenge", t, { username: "no good!", days: 3 })).status).toBe(400);
   });
 

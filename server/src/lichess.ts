@@ -754,7 +754,11 @@ async function challenge(request: Request, env: LichessEnv, link: Link): Promise
   }), { signal: abort.signal, headers: { accept: "application/x-ndjson" } });
   let id: string | null = null;
   let done: string | null = null;
-  const why = await readLines(res, holdMs(env), (line) => {
+  // a shorter hold if asked (the Playdate's connection may not last the
+  // full HOLD_MS); an unanswered challenge is withdrawn when it ends
+  const hold = typeof body.holdSeconds === "number" && body.holdSeconds >= 1
+    ? Math.min(holdMs(env), body.holdSeconds * 1000) : holdMs(env);
+  const why = await readLines(res, hold, (line) => {
     const l = line as { id?: string; challenge?: { id: string }; done?: string };
     if (l.challenge?.id) id = l.challenge.id;
     else if (l.id && !id) id = l.id;
