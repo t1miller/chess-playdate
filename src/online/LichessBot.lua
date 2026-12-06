@@ -20,6 +20,7 @@
 --   M <game> <ply> <move> <depth> <nodes> <ms> <moves before it...>   an engine move
 --   B <game> <ply> <move>                                             a book move
 --   R <game> <result> <reason> <plies>                                the game ended
+--   E <game or -> <what>: <kind> <code> <message>                     something failed (it retries)
 --
 -- Plain Lua (no Playdate APIs): the API, the engine, the book, the clock
 -- and the log are passed in, so it can be unit tested with fakes.
@@ -156,6 +157,8 @@ end
 ---@param what string
 function LichessBot:failed(err, what)
     self.status = what .. ": " .. (err.message or err.kind)
+    self.log(("E %s %s: %s %s %s"):format(self.game and self.game.id or "-", what, tostring(err.kind),
+        tostring(err.code), (tostring(err.message):gsub("\n", " "))))
     if err.retryAfter then
         self.backoffUntil = self.clock() + err.retryAfter * 1000
     end
@@ -353,6 +356,7 @@ function LichessBot:chooseMove()
     end
     if not self.engine.start(moves, self.level) then
         self.status = "The engine didn't start"
+        self.log(("E %s engine: didn't start at ply %d"):format(game.id, #moves))
         return
     end
     self.thinking = { id = game.id, ply = #moves, moves = moves }
@@ -367,6 +371,7 @@ function LichessBot:think()
     self.thinking = nil
     if result == nil then
         self.status = "The engine failed"
+        self.log(("E %s engine: no move at ply %d"):format(t.id, t.ply))
         return
     end
     self.log(("M %s %d %s %d %d %d %s"):format(t.id, t.ply, result.move, result.depth, result.nodes, result.ms,
