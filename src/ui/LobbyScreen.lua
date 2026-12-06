@@ -34,7 +34,7 @@ local NAME_PATTERN <const> = "^[%w_]+$"
 local QR_SIZE <const> = 150
 
 ---@class LobbyRow
----@field kind "register"|"new"|"code"|"game"|"open"|"none"|"liLink"|"liSeek"|"liChallenge"|"liIn"|"liOut"|"liUnlink"
+---@field kind "register"|"new"|"code"|"game"|"open"|"none"|"liLink"|"liLinkBot"|"liBot"|"liSeek"|"liChallenge"|"liIn"|"liOut"|"liUnlink"
 ---@field text string
 ---@field detail string?
 ---@field id string? the game, for "game" and "open"; the challenge, for "liIn" and "liOut"
@@ -42,6 +42,7 @@ local QR_SIZE <const> = 150
 
 ---@class LobbyCallbacks
 ---@field openGame fun(id: string)
+---@field openBot fun() the linked BOT account plays (BotScreen)
 ---@field close fun()
 
 ---@class LobbyScreen
@@ -182,12 +183,21 @@ end
 function LobbyScreen:lichessRows()
     local li = self.online.lichess
     if li.linked ~= true then
-        return { { kind = "liLink", text = "Link your Lichess account", detail = li.linked == nil and "checking..." or "free account" } }
+        return {
+            { kind = "liLink", text = "Link your Lichess account", detail = li.linked == nil and "checking..." or "free account" },
+            { kind = "liLinkBot", text = "Link a Lichess bot account", detail = "for rating the levels" },
+        }
     end
-    local rows = {
-        { kind = "liSeek", text = "Find an opponent" },
-        { kind = "liChallenge", text = "Challenge a friend" },
-    }
+    local rows
+    if li.bot then
+        -- bots can't seek; they play other bots from the bot screen
+        rows = { { kind = "liBot", text = "Play other bots", detail = "rates a level" } }
+    else
+        rows = {
+            { kind = "liSeek", text = "Find an opponent" },
+            { kind = "liChallenge", text = "Challenge a friend" },
+        }
+    end
     for _, c in ipairs(li.challenges) do
         local who = c.opponent .. (c.opponentRating and (" (" .. c.opponentRating .. ")") or "")
         if c.direction == "in" then
@@ -299,6 +309,10 @@ function LobbyScreen:activate()
         self:join(row.id)
     elseif row.kind == "liLink" then
         self:linkLichess()
+    elseif row.kind == "liLinkBot" then
+        self:linkLichess(true)
+    elseif row.kind == "liBot" then
+        self.callbacks.openBot()
     elseif row.kind == "liSeek" then
         self:seekLichess()
     elseif row.kind == "liChallenge" then
@@ -353,7 +367,8 @@ local function timeParams(control)
     return { minutes = control.minutes, increment = control.increment }
 end
 
-function LobbyScreen:linkLichess()
+---@param bot boolean? a Lichess BOT account
+function LobbyScreen:linkLichess(bot)
     if self.online.lichess.linked == nil then
         self.online:refreshLichess()
         return
@@ -364,7 +379,7 @@ function LobbyScreen:linkLichess()
         self:setBusy(nil)
         if err then self:setMessage(err.message) end
         self:refresh()
-    end)
+    end, bot)
 end
 
 function LobbyScreen:seekLichess()

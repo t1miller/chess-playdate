@@ -198,8 +198,9 @@ function OnlineApi:abort(id, callback)
 end
 
 ---@param callback OnlineCallback {code, url, expiresAt}
-function OnlineApi:lichessLink(callback)
-    self:call("POST", "/lichess/link", nil, callback)
+---@param bot boolean? link a Lichess BOT account (asks for the bot:play scope)
+function OnlineApi:lichessLink(callback, bot)
+    self:call("POST", "/lichess/link", bot and { bot = true } or nil, callback)
 end
 
 ---@param callback OnlineCallback {linked, username?, expiresAt?}
@@ -239,4 +240,10 @@ end
 ---@param callback OnlineCallback {ok, gameId?}
 function OnlineApi:lichessChallengeAction(id, action, callback)
     self:call("POST", "/lichess/challenges/" .. id .. "/" .. action, nil, callback)
+end
+
+-- BOT accounts only: the bots online to challenge, and our own rating
+---@param callback OnlineCallback {me = {rating}, bots = {{username, rating}}}
+function OnlineApi:lichessBots(callback)
+    self:call("GET", "/lichess/bots", nil, callback)
 end

@@ -6,15 +6,17 @@ ratings, and works out a rating for each setting from the results.
 
 ## The idea
 
-The Playdate is roughly 1000x slower than a desktop, so the engine can't
-just be given the same thinking time on a Mac. Instead it's given the same
+A Mac is far faster than the Playdate, so the engine can't just be given
+the same thinking time on a Mac. Instead it's given the same
 *amount of search*, which is how the game's levels are defined
 (`src/game/Levels.lua`):
 
 - **Levels 1-3** stop at a fixed depth (1, 3, 5 half-moves).
 - **Levels 4-6** stop after a fixed number of positions (1,500, 4,000,
   12,000). The search checks the count every 16 positions, on the Mac and
-  on the Playdate alike, so the moves are the same on both.
+  on the Playdate alike, so the moves should be the same on both:
+  `verify_device.sh` checks that against a real Playdate's moves (see
+  `LICHESS.md`).
 
 `ethereal_uci.c` wraps the engine in UCI (the protocol chess tools use to
 drive engines) with those limits; it's compiled from the same sources and
@@ -61,6 +63,9 @@ them (see the top of the script). Each setting's rating comes with a 95%
 interval; 160 games give about ±50-70. The settings also play each other,
 which rates a setting weaker than Stockfish's lowest (1320) through the ones
 above it.
+
+To rate the levels on a real Playdate against other Lichess bots instead,
+see `LICHESS.md`.
 
 The results of the first run, and what they say, are in the main README
 ("How Strong Is the Computer?").

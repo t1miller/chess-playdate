@@ -4,8 +4,8 @@
 //
 // The search is limited the way the Playdate game limits it, not by the
 // match clock: a fixed depth (difficulty levels 1-4) or a fixed number of
-// nodes standing in for the levels' thinking time (levels 5-6), since a
-// desktop searches ~1000x more nodes than the Playdate in the same time.
+// nodes (levels 4-6), since a desktop searches far more nodes than the
+// Playdate in the same time.
 //
 //   ethereal_uci --depth 3
 //   ethereal_uci --nodes 6000
