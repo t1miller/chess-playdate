@@ -581,10 +581,13 @@ local function fakeServer()
     return f
 end
 
-local function onlineGame(fields)
+---@param fields table
+---@param more table? applied after `fields`
+local function onlineGame(fields, more)
     local v = { id = "g1", code = "WXYZ", visibility = "open", status = "active", myColor = "black",
         opponent = "bob", yourTurn = false, ply = 0, updatedAt = 1 }
     for k, val in pairs(fields) do v[k] = val end
+    for k, val in pairs(more or {}) do v[k] = val end
     return v
 end
 
@@ -1167,4 +1170,222 @@ SimTest.add("app: puzzles from a timed game in learning mode, and back to it", f
 
     vm:setLearningMode(false)
     endTimedGames()
+end)
+
+SimTest.add("app: Lichess: link, find an opponent, and play with Lichess's clocks", function()
+    startAppGame(true)
+    local server = fakeServer()
+    vm.online.api.transport = server
+    vm.online.identity = { id = "p1", name = "alice", token = "tok" }
+    vm.online.api:setToken("tok")
+    vm.online.pendingMove = nil
+    vm.online.lichess = { linked = nil, games = {}, challenges = {} }
+    -- (requests an earlier test's fake never answered)
+    vm.online.busy, vm.online.lastPoll = {}, {}
+
+    -- the Lichess tab: not linked yet
+    vm:showLobby()
+    server:answer("/games", 200, { games = {} })
+    server:answer("/lobby", 200, { games = {} })
+    vm.lobby:switchTab(3)
+    server:answer("/lichess/games", 403, { error = "lichess_unlinked", message = "link first" })
+    SimTest.waitFrames(2)
+    SimTest.expectEq(vm.lobby:rows()[1].kind, "liLink", "offers to link")
+
+    -- linking: a code to enter on the phone, until Lichess says yes
+    vm.lobby:activate()
+    local linkUrl = "https://c.pdchess.workers.dev/l/WXYZ"
+    server:answer("/lichess/link", 200, { code = "WXYZ", url = linkUrl, expiresAt = 1 })
+    -- a QR code of the address, for the phone's camera
+    SimTest.waitUntil(function() return vm.lobby.qrImage ~= nil end, 10, "the QR code")
+    SimTest.expectEq(vm.lobby.qrFor, linkUrl, "encodes the address")
+    SimTest.waitFrames(2)
+    SimTest.screenshot("50_lichess_link")
+    server:answer("/lichess/me", 200, { linked = false })
+    server:answer("/lichess/me", 200, { linked = true, username = "Tester" })
+    SimTest.waitUntil(function() return vm.online:lichessLinked() == true end, 5, "linked")
+    server:answer("/lichess/games", 200, { username = "Tester", games = {},
+        challenges = { { id = "Chal0009", direction = "in", opponent = "dave", opponentRating = 1450,
+            speed = "correspondence", timeControl = "3 days", rated = false, color = "random" } } })
+    SimTest.waitFrames(2)
+    local rows = vm.lobby:rows()
+    SimTest.expectEq(rows[1].text, "Find an opponent", "find an opponent")
+    SimTest.expectEq(rows[3].text, "dave (1450) challenges you", "a challenge")
+    SimTest.expectEq(rows[#rows].text, "Unlink Tester", "unlink")
+    SimTest.screenshot("51_lichess_tab")
+
+    -- find an opponent: rapid 10+0, rated
+    vm.lobby.selected[3] = 1
+    vm.lobby:activate()
+    local controls = assert(vm.lobby.lastChoiceDialog)
+    SimTest.expectEq(#controls.choices, 7, "correspondence, rapid and classical")
+    controls:choose(3)
+    vm.lobby.lastChoiceDialog:choose(1)
+    SimTest.expect(vm.online:seeking() ~= nil, "seeking")
+    local r = server:answer("/lichess/seek", 200, { matched = false })
+    SimTest.expectEq(r.body.minutes, 10, "10 minutes")
+    SimTest.expectEq(r.body.rated, true, "rated")
+    SimTest.waitFrames(2)
+    SimTest.screenshot("52_lichess_seeking")
+
+    -- someone takes it: the game opens with Lichess's clocks
+    server:answer("/lichess/seek", 200, { matched = true, gameId = "li_Seek0001" })
+    local liveGame = function(fields)
+        return onlineGame({ id = "li_Seek0001", source = "lichess", speed = "rapid", rated = true, opponent = "rival",
+            opponentRating = 1580, myColor = "white", yourTurn = true, canAbort = true,
+            clock = { white = 600000, black = 600000, increment = 0 } }, fields)
+    end
+    server:answer("/lichess/games/li_Seek0001?since=0", 200, (function()
+        local v = liveGame() v.since, v.moves = 0, {} return v end)())
+    SimTest.waitFrames(5)
+    SimTest.expect(not vm.lobby:isShowing(), "lobby closed")
+    SimTest.expect(vm.chessGame.remote, "Lichess game on the board")
+    SimTest.expect(vm.clock ~= nil and vm.clock.serverKept, "Lichess clocks")
+    SimTest.expect(isShown(vm.clockPanel), "clocks shown")
+    SimTest.expectEq(vm.clock:timeLeft("white"), 600000, "ten minutes")
+
+    -- options before both have moved include abort
+    local options = assert(vm:showOnlineOptions())
+    SimTest.expectEq(options.title, "Lichess Game", "Lichess game options")
+    local labels = {}
+    for i, c in ipairs(options.choices) do labels[i] = c.label end
+    SimTest.expectEq(table.concat(labels, ", "), "Offer a draw, Abort, Resign, Back to lobby", "options")
+    options:dismiss()
+
+    -- our move, then the opponent's, with the clocks from Lichess
+    userMove("e2", "e4")
+    r = server:answer("/lichess/games/li_Seek0001/moves", 200, (function()
+        local v = liveGame({ ply = 1, yourTurn = false, canAbort = true }) v.since, v.moves = 0, { "e2e4" } return v end)())
+    SimTest.expectEq(r.body.uci, "e2e4", "move sent")
+    server:answer("/lichess/games/li_Seek0001?since=1", 200, (function()
+        local v = liveGame({ ply = 2, yourTurn = true, canAbort = false,
+            clock = { white = 598000, black = 595000, increment = 0 } })
+        v.since, v.moves = 1, { "c7c5" } return v end)())
+    SimTest.waitFrames(20)
+    SimTest.expectEq(vm.chessGame:getLastUci(), "c7c5", "the reply")
+    SimTest.expect(math.abs(vm.clock:timeLeft("black") - 595000) < 100, "black's clock from Lichess")
+    SimTest.expect(vm.clock:isRunning(), "white's clock runs")
+    SimTest.expect(vm.onlineStatus.compact, "status squeezed under the clocks")
+    SimTest.screenshot("53_lichess_game")
+
+    -- time runs out (Lichess says so; the clock never flags on its own)
+    vm.online:pollSoon()
+    server:answer("/lichess/games/li_Seek0001?since=2", 200, (function()
+        local v = liveGame({ ply = 2, yourTurn = false, status = "finished", result = "black", reason = "timeout",
+            clock = { white = 0, black = 595000, increment = 0 } })
+        v.since, v.moves = 2, {} return v end)())
+    SimTest.waitFrames(5)
+    SimTest.expectEq(vm.chessGame:getStatus(), GAME_STATUS.YOU_TIMED_OUT, "lost on time")
+    vm.endGameDialog:dismiss()
+
+    -- back to the game on this Playdate, untimed again
+    vm:showLobby()
+    vm:closeLobby()
+    waitForGameReady()
+    SimTest.expect(not vm.chessGame.remote, "local game again")
+    SimTest.expect(vm.clock == nil, "no Lichess clocks")
+    vm.online.lichess = { linked = false, games = {}, challenges = {} }
+end)
+
+-- ---------- gallery: every dialog, list and toast, for checking the layout
+-- by eye (screenshots 60-99)
+
+SimTest.add("app: gallery of dialogs and lists", function()
+    startAppGame(true)
+    local function shot(name)
+        SimTest.waitFrames(3)
+        SimTest.screenshot(name)
+    end
+
+    -- new game list, first and a lower row highlighted
+    local d = vm:showNewGameDialog()
+    shot("60_new_game")
+    d.selected = 5
+    d:markDirty()
+    shot("61_new_game_learning_highlighted")
+    d:dismiss()
+
+    -- game type, a row with a detail highlighted
+    d = vm:showGameTypeDialog(function() end)
+    d.selected = 3
+    d:markDirty()
+    shot("62_game_type_highlighted")
+    d:dismiss()
+
+    -- choose side (two-button dialog)
+    local side = vm:showChooseColorDialog()
+    shot("63_choose_side")
+    side:dismiss()
+
+    -- puzzle levels
+    d = vm:showPuzzleLevelDialog()
+    d.selected = 2
+    d:markDirty()
+    shot("64_puzzle_levels_highlighted")
+    d:dismiss()
+
+    -- end-of-game dialogs
+    for i, status in ipairs({ GAME_STATUS.USER_WON, GAME_STATUS.COMPUTER_WON, GAME_STATUS.DRAW_BY_REPETITION,
+        GAME_STATUS.INSUFFICIENT_MATERIAL, GAME_STATUS.STALEMATE, GAME_STATUS.USER_OUT_OF_TIME,
+        GAME_STATUS.DRAW_OUT_OF_TIME, GAME_STATUS.OPPONENT_TIMED_OUT, GAME_STATUS.YOU_TIMED_OUT,
+        GAME_STATUS.ABORTED, GAME_STATUS.OPPONENT_RESIGNED, GAME_STATUS.DRAW_AGREED }) do
+        vm:showEndGameDialog(status)
+        shot(("%d_end_%s"):format(64 + i, status:lower()))
+        vm.endGameDialog:dismiss()
+    end
+
+    -- toasts
+    vm:showDifficultyToast(assert(Levels.get("level 6")))
+    shot("80_difficulty_toast")
+    SimTest.waitFrames(200)
+    vm.toast:show("Thinking of a hint...", 30)
+    shot("81_toast")
+    SimTest.waitFrames(40)
+
+    -- the lobby's Lichess dialogs
+    vm.online.lichess = { linked = true, username = "Tester", challenges = {}, games = {
+        { id = "li_AbCd1234", code = "", visibility = "open", status = "active", myColor = "white",
+          opponent = "magnus_fan_2007", opponentRating = 1580, yourTurn = false, ply = 4, updatedAt = 1,
+          speed = "correspondence", source = "lichess" } } }
+    vm.online.busy, vm.online.lastPoll = { lichess = true, inbox = true, lobby = true }, {}
+    vm:showLobby()
+    vm.lobby:switchTab(3)
+    vm.lobby.selected[3] = 3
+    vm.lobby:markDirty()
+    shot("82_lichess_tab_game_highlighted")
+    vm.lobby:seekLichess()
+    local controls = assert(vm.lobby.lastChoiceDialog)
+    controls.selected = 3
+    controls:markDirty()
+    shot("83_find_opponent")
+    controls:choose(3)
+    shot("84_rated")
+    vm.lobby.lastChoiceDialog:dismiss()
+    vm.lobby:pickTimeControl("vs magnus_fan_2007", { { label = "Correspondence", detail = "3 days", days = 3 },
+        { label = "Blitz", detail = "5+3" }, { label = "Rapid", detail = "10+0" }, { label = "Rapid", detail = "15+10" },
+        { label = "Classical", detail = "30+20" } }, function() end)
+    shot("85_challenge_controls")
+    vm.lobby.lastChoiceDialog:dismiss()
+    vm.lobby:answerChallenge("Chal0001", "dave (1450) challenges you")
+    shot("86_answer_challenge")
+    vm.lobby.lastChoiceDialog:dismiss()
+    vm.lobby:unlinkLichess()
+    shot("87_unlink")
+    vm.lobby.lastChoiceDialog:dismiss()
+    vm.lobby:setMessage(nil)
+    vm.lobby:switchTab(1)
+    vm:closeLobby()
+    waitForGameReady()
+    vm.online.busy = {}
+
+    -- online game options (a Lichess game before both have moved)
+    vm.onlineView = { id = "li_AbCd1234", code = "", visibility = "open", status = "active", myColor = "white",
+        yourTurn = true, ply = 1, updatedAt = 1, source = "lichess", canAbort = true, drawOffer = "opponent" }
+    d = assert(vm:showOnlineOptions())
+    d.selected = 3
+    d:markDirty()
+    shot("88_lichess_options")
+    d:dismiss()
+    vm.onlineView = nil
+    vm.online.lichess = { linked = false, games = {}, challenges = {} }
 end)

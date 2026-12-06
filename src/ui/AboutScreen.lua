@@ -57,6 +57,9 @@ local function aboutBlocks()
             .. "dashed frames on the board show the move it's leaning towards; after "
             .. "it moves, a note under the move list says how far it looked and what "
             .. "it thinks of the position (in pawns: +1.0 is about a pawn ahead)." },
+        { kind = "heading", text = "Online and Lichess" },
+        { kind = "text", text = "Online games (and games against Lichess players) have no hints, "
+            .. "learning mode or opening book: the computer only helps against itself." },
         { kind = "heading", text = "Credits" },
         { kind = "text", text = "Ethereal by Andrew Grant. Rules and opening book from numbfish "
             .. "(Dimitrios Danopoulos), built on Sunfish (Thomas Ahle). Pieces and "

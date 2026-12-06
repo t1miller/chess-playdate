@@ -126,5 +126,28 @@ do -- saving and loading
     eq(ChessClock.fromSavedTable(nil, now), nil, "no save")
 end
 
+do -- clocks kept by a server (Lichess)
+    t = 0
+    local c = ChessClock.remote(2000, now)
+    c:resume()
+    c:sync(600000, 590000, 4)
+    eq(c.sideToMove, "white", "white to move after 4 plies")
+    eq(c:isRunning(), true, "runs once both have moved")
+    t = 5000
+    eq(c:timeLeft("white"), 595000, "white's runs locally")
+    eq(c:timeLeft("black"), 590000, "black's doesn't")
+    c:moved()
+    eq(c:timeLeft("white"), 597000, "increment estimated after a move")
+    eq(c.sideToMove, "black", "black's turn")
+    t = 1000000
+    eq(c:timeLeft("black"), 0, "black ran out locally")
+    eq(c:flagged(), nil, "but the server decides timeouts")
+    c:sync(597000, 1000, 5)
+    eq(c:timeLeft("black"), 1000, "the server's word wins")
+    c:pause()
+    c:sync(100, 200, 1)
+    eq(c:isRunning(), false, "a paused clock stays paused; before both moved it wouldn't run anyway")
+end
+
 print(("%d checks, %d failures"):format(checks, failures))
 if failures > 0 then os.exit(1) end ---@diagnostic disable-line: undefined-global

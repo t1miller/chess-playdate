@@ -64,6 +64,7 @@ GAME_STATUS = {
     OPPONENT_TIMED_OUT = "OPPONENT_TIMED_OUT",
     YOU_TIMED_OUT = "YOU_TIMED_OUT",
     DRAW_AGREED = "DRAW_AGREED",
+    ABORTED = "ABORTED",                -- online: called off before it really started
     USER_OUT_OF_TIME = "USER_OUT_OF_TIME",          -- timed games
     COMPUTER_OUT_OF_TIME = "COMPUTER_OUT_OF_TIME",
     WHITE_OUT_OF_TIME = "WHITE_OUT_OF_TIME",        -- timed two-player games
@@ -87,6 +88,7 @@ local GAME_OVER_STATUSES <const> = {
     [GAME_STATUS.OPPONENT_TIMED_OUT] = true,
     [GAME_STATUS.YOU_TIMED_OUT] = true,
     [GAME_STATUS.DRAW_AGREED] = true,
+    [GAME_STATUS.ABORTED] = true,
     [GAME_STATUS.USER_OUT_OF_TIME] = true,
     [GAME_STATUS.COMPUTER_OUT_OF_TIME] = true,
     [GAME_STATUS.WHITE_OUT_OF_TIME] = true,
@@ -865,7 +867,9 @@ end
 ---@param reason string?
 function ChessGame:setServerResult(result, reason)
     local status = nil
-    if result ~= nil then
+    if reason == "aborted" then
+        status = GAME_STATUS.ABORTED
+    elseif result ~= nil then
         local userWon = result == (self.isUserWhite ~= false and "white" or "black")
         if reason == "resign" then
             status = userWon and GAME_STATUS.OPPONENT_RESIGNED or GAME_STATUS.YOU_RESIGNED

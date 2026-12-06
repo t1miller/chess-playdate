@@ -126,6 +126,15 @@ Games are correspondence style. Each move goes to the server and the game asks f
 
 The server is in `server/`: a Cloudflare Worker that checks every move (see `server/README.md` to run or deploy it). The game's side is in `src/online/`.
 
+### Lichess
+The lobby's **Lichess** tab plays real Lichess players through Lichess's [Board API]:
+- **Link your account once:** the Playdate shows a web address and a code; open it on your phone, log in to Lichess and approve. The server keeps the access (encrypted) and passes moves to and from Lichess; "Unlink" on the tab, or revoking it on lichess.org, ends it. Lichess access lasts about a year, then the tab asks you to link again.
+- **Find an opponent:** correspondence (3 or 7 days a move), rapid (10+0, 10+5, 15+10) or classical (30+0, 30+20), rated or casual. Lichess doesn't pair faster games through the Board API.
+- **Challenge a friend** by Lichess username (blitz 5+3 is allowed here), and accept or decline challenges sent to you.
+- **Your Lichess games**, including ones started on lichess.org, are listed and can be continued.
+- Live games show Lichess's clocks, which Lichess keeps and uses to decide timeouts; the game checks for moves every 1.5 s. Menu > game options has draw, abort (before both sides have moved) and resign.
+- Hints, learning mode and the opening book are off in Lichess games, as they are in all online games: Lichess's fair-play rules forbid engine help.
+
 ## Puzzles
 Menu → new game → Puzzles has easy, medium and hard puzzles, 200 each, from the [Lichess puzzle database] (public domain, CC0). They are rated about 600–1200, 1300–1800 and 1900–2400, and each level runs from its easiest puzzle to its hardest. Progress is saved in `puzzles.json`, and the game you were playing stays saved until you go back to it.
 
@@ -161,5 +170,6 @@ Menu → new game → Puzzles has easy, medium and hard puzzles, 200 each, from 
 [pieces]: <https://github.com/lichess-org/lila/tree/master/public/piece>
 [sounds]: <https://github.com/lichess-org/lila/tree/master/public/sound>
 [playdate dev forum]: <https://devforum.play.date/>
+[Board API]: <https://lichess.org/api#tag/Board>
 [fastchess]: <https://github.com/Disservin/fastchess>
 [Stockfish]: <https://stockfishchess.org/>

@@ -6,11 +6,17 @@ import "CoreLibs/object"
 import "CoreLibs/sprites"
 import "CoreLibs/graphics"
 
+import 'helper/Utils'
+
 local gfx <const> = playdate.graphics
 
 local DIALOG_Z <const> = 1000
-local WIDTH <const> = 220
+local MIN_WIDTH <const> = 220
+local MAX_WIDTH <const> = 384
 local PADDING <const> = 10
+-- inside a row: left/right inset of the text, and the gap before its detail
+local ROW_INSET <const> = 8
+local DETAIL_GAP <const> = 14
 local TITLE_HEIGHT <const> = 34
 local ROW_HEIGHT <const> = 24
 local FOOTER_HEIGHT <const> = 22
@@ -46,8 +52,19 @@ function ChoiceDialog:init(title, choices, onBack)
     self.titleFont = gfx.font.new("fonts/Roobert-20-Medium")
     self.font = gfx.font.new("fonts/Roobert-11-Bold")
     self.smallFont = gfx.font.new("fonts/Roobert-10-Bold")
+    -- wide enough for the title and every row's label and detail
+    local width = MIN_WIDTH
+    width = math.max(width, self.titleFont:getTextWidth(plainText(title)) + 2 * PADDING + 12)
+    for _, choice in ipairs(choices) do
+        local w = self.font:getTextWidth(plainText(choice.label)) + 2 * (PADDING + ROW_INSET)
+        if choice.detail then
+            w = w + DETAIL_GAP + self.smallFont:getTextWidth(plainText(choice.detail))
+        end
+        width = math.max(width, w)
+    end
+    width = math.min(MAX_WIDTH, width)
     local height = PADDING + TITLE_HEIGHT + #choices * ROW_HEIGHT + FOOTER_HEIGHT
-    self:setSize(WIDTH, height)
+    self:setSize(width, height)
     self:moveTo(200, 120)
     self:setZIndex(DIALOG_Z)
     self.inputHandler = {
@@ -109,24 +126,33 @@ function ChoiceDialog:draw()
 
         gfx.setImageDrawMode(gfx.kDrawModeFillWhite)
         gfx.setFont(self.titleFont)
-        gfx.drawTextAligned(self.title, w / 2, PADDING, kTextAlignment.center)
+        gfx.drawTextInRect(plainText(self.title), PADDING, PADDING, w - 2 * PADDING, TITLE_HEIGHT, nil, "...",
+            kTextAlignment.center)
 
+        -- each row's highlight is ROW_HEIGHT - 2 tall; text is centred in it
+        local pillH = ROW_HEIGHT - 2
+        local labelY = (pillH - self.font:getHeight()) // 2
+        local detailY = (pillH - self.smallFont:getHeight()) // 2 + 1
         local y = PADDING + TITLE_HEIGHT
         for i, choice in ipairs(self.choices) do
             local selected = i == self.selected
             if selected then
                 gfx.setColor(gfx.kColorWhite)
-                gfx.fillRoundRect(PADDING, y, w - 2 * PADDING, ROW_HEIGHT - 2, 4)
+                gfx.fillRoundRect(PADDING, y, w - 2 * PADDING, pillH, 4)
                 gfx.setImageDrawMode(gfx.kDrawModeFillBlack)
             else
                 gfx.setImageDrawMode(gfx.kDrawModeFillWhite)
             end
-            gfx.setFont(self.font)
-            gfx.drawText(choice.label, PADDING + 8, y + 4)
+            local right = w - PADDING - ROW_INSET
             if choice.detail then
                 gfx.setFont(self.smallFont)
-                gfx.drawTextAligned(choice.detail, w - PADDING - 8, y + 5, kTextAlignment.right)
+                local detail = plainText(choice.detail)
+                gfx.drawTextAligned(detail, right, y + detailY, kTextAlignment.right)
+                right = right - self.smallFont:getTextWidth(detail) - DETAIL_GAP
             end
+            gfx.setFont(self.font)
+            local left = PADDING + ROW_INSET
+            gfx.drawTextInRect(plainText(choice.label), left, y + labelY, right - left, self.font:getHeight(), nil, "...")
             y += ROW_HEIGHT
         end
 

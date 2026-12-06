@@ -120,3 +120,28 @@ function gameEnd(chess: Chess, keys: string[]): GameEnd | null {
   if (chess.isDrawByFiftyMoves()) return { result: "draw", reason: "fifty" };
   return null;
 }
+
+// Lichess's Board API may write castling as the king taking its own rook
+// ("e1h1", Chess960 style). The game, chess.js and this file use the
+// king's two-square move ("e1g1"): convert such moves, and replay the list
+// to the position after it. Throws if a move isn't legal.
+export function standardMoves(moves: string[]): { moves: string[]; position: Position } {
+  const chess = new Chess();
+  let keys = [positionKey(chess.fen())];
+  const out: string[] = [];
+  for (const m of moves) {
+    let uci = m;
+    const from = uci.slice(0, 2) as Parameters<Chess["get"]>[0];
+    const to = uci.slice(2, 4) as Parameters<Chess["get"]>[0];
+    const piece = chess.get(from);
+    const target = chess.get(to);
+    if (piece && piece.type === "k" && target && target.type === "r" && target.color === piece.color) {
+      uci = from + (to[0] === "h" ? "g" : "c") + to[1];
+    }
+    const played = play(chess, uci);
+    if (played === null) throw new Error(`move ${m} is not legal`);
+    out.push(played);
+    keys = nextKeys(keys, chess.fen());
+  }
+  return { moves: out, position: { fen: chess.fen(), keys } };
+}

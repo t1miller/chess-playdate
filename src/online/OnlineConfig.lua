@@ -10,9 +10,10 @@ OnlineConfig = {
     -- `npm run dev` in server/; only reachable from the Simulator
     localServer = { host = "localhost", port = 8787, ssl = false },
     -- after `npm run deploy` in server/, put the workers.dev host name here,
-    -- e.g. "chess-playdate.yourname.workers.dev"; while empty, the game
+    -- e.g. "c.yourname.workers.dev"; while empty, the game
     -- uses localServer
-    deployedHost = "chess-playdate.chess-playdate-server.workers.dev",
+    -- (kept short: the Lichess link address is shown on the Playdate)
+    deployedHost = "c.pdchess.workers.dev",
 
     -- shown in the system's "allow network access?" prompt
     accessReason = "Play chess online with other people.",
@@ -26,6 +27,15 @@ OnlineConfig = {
 
     -- give up on a request after this long
     requestTimeoutMs = 20000,
+
+    -- Lichess games (server/src/lichess.ts): a live game polls quicker; the
+    -- server holds a seek or challenge open ~40 s per request; after Lichess
+    -- says "slow down", wait this long
+    lichessLiveOpponentPollMs = 1500,
+    lichessLiveYourTurnPollMs = 5000,
+    lichessLinkPollMs = 3000,
+    lichessHoldTimeoutMs = 55000,
+    lichessBackoffMs = 60000,
 }
 
 ---@return OnlineServer

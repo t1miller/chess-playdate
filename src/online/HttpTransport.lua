@@ -22,6 +22,7 @@ local now <const> = playdate.getCurrentTimeMilliseconds
 ---@field headers table<string, string>
 ---@field body string?
 ---@field onDone HttpDone
+---@field timeoutMs integer? longer than OnlineConfig.requestTimeoutMs (requests the server holds open)
 
 ---@class HttpTransport
 ---@field server OnlineServer
@@ -47,8 +48,10 @@ end
 ---@param headers table<string, string>
 ---@param body string?
 ---@param onDone HttpDone
-function HttpTransport:request(method, path, headers, body, onDone)
-    self.queue[#self.queue + 1] = { method = method, path = path, headers = headers, body = body, onDone = onDone }
+---@param timeoutMs integer? how long to wait (default OnlineConfig.requestTimeoutMs)
+function HttpTransport:request(method, path, headers, body, onDone, timeoutMs)
+    self.queue[#self.queue + 1] = { method = method, path = path, headers = headers, body = body, onDone = onDone,
+        timeoutMs = timeoutMs }
 end
 
 -- true while a request is queued or in flight
@@ -61,7 +64,7 @@ end
 function HttpTransport:update()
     local current = self.current
     if current then
-        if now() - current.startedAt > OnlineConfig.requestTimeoutMs then
+        if now() - current.startedAt > (current.request.timeoutMs or OnlineConfig.requestTimeoutMs) then
             self:finish("timed out")
         end
         return

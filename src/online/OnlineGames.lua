@@ -12,6 +12,9 @@
 --   gameMoves(view, newMoves)          the game on screen has new moves at its end
 --   gameReset(view, moves)             the game on screen must be redrawn from these moves
 --   gameStatus(view)                   e.g. the opponent joined, resigned or offered a draw
+--   gameClock(view)                    a live Lichess game's clocks (view.clock), every poll
+--   lichessChanged()                   the Lichess link, games or challenges changed
+--   lichessGameStarted(id)             a Lichess seek or challenge became a game
 --   error(err, what)                   a request failed (OnlineError, a short description)
 --
 -- Plain Lua (no Playdate APIs): the API, storage and clock are passed in.
@@ -32,6 +35,32 @@
 ---@field updatedAt integer
 ---@field since integer? with moves: the ply the moves start after
 ---@field moves string[]? the moves after `since`
+---@field source "lichess"? a Lichess game (id "li_...")
+---@field speed string? Lichess: "correspondence", "rapid", "classical", ...
+---@field rated boolean?
+---@field opponentRating integer?
+---@field clock {white: integer, black: integer, increment: integer}? live Lichess games: ms left as of the answer
+---@field canAbort boolean? Lichess: can still be called off
+---@field secondsLeft integer? Lichess list: time left on the clock
+
+---@class LichessChallenge
+---@field id string
+---@field direction "in"|"out"
+---@field opponent string
+---@field opponentRating integer?
+---@field speed string
+---@field timeControl string e.g. "10+0", "3 days"
+---@field rated boolean
+---@field color string the colour the challenger asked for
+
+---@class LichessState
+---@field linked boolean? nil until the server has said
+---@field username string?
+---@field games GameView[]
+---@field challenges LichessChallenge[]
+---@field link {code: string, url: string, startedAt: integer}? a link the player is approving on their phone
+---@field seeking table? the seek being repeated until someone takes it
+---@field backoffUntil integer? Lichess asked us to slow down until then
 
 ---@class LobbyGame
 ---@field id string
@@ -68,10 +97,13 @@
 ---@field mode "off"|"lobby"|"game"
 ---@field busy table<string, boolean> requests in flight, by kind
 ---@field lastPoll table<string, integer> when each kind last asked the server
+---@field lichess LichessState
 OnlineGames = {}
 OnlineGames.__index = OnlineGames
 
 local MAX_CACHED_GAMES <const> = 12
+-- a Lichess link code lasts this long on the server
+local LINK_CODE_MS <const> = 10 * 60 * 1000
 
 ---@param api OnlineApi
 ---@param store OnlineStore
@@ -94,6 +126,7 @@ function OnlineGames.new(api, store, clock, config)
     self.mode = "off"
     self.busy = {}
     self.lastPoll = {}
+    self.lichess = { linked = nil, username = nil, games = {}, challenges = {} }
     self:load()
     return self
 end
@@ -112,17 +145,24 @@ function OnlineGames:load()
     if type(data.pendingMove) == "table" then
         self.pendingMove = data.pendingMove
     end
+    if type(data.lichess) == "table" then
+        self.lichess.linked = data.lichess.linked
+        self.lichess.username = data.lichess.username
+        self.lichess.games = type(data.lichess.games) == "table" and data.lichess.games or {}
+    end
 end
 
 function OnlineGames:save()
     -- keep only games still in the list, so the file doesn't grow forever
     local keep = {}
     local count = 0
-    for _, g in ipairs(self.inbox) do
-        local cached = self.cachedGames[g.id]
-        if cached and count < MAX_CACHED_GAMES then
-            keep[g.id] = cached
-            count = count + 1
+    for _, list in ipairs({ self.inbox, self.lichess.games }) do
+        for _, g in ipairs(list) do
+            local cached = self.cachedGames[g.id]
+            if cached and count < MAX_CACHED_GAMES then
+                keep[g.id] = cached
+                count = count + 1
+            end
         end
     end
     if self.active and self.cachedGames[self.active.id] then
@@ -134,6 +174,7 @@ function OnlineGames:save()
         inbox = self.inbox,
         games = keep,
         pendingMove = self.pendingMove,
+        lichess = { linked = self.lichess.linked, username = self.lichess.username, games = self.lichess.games },
     })
 end
 
@@ -179,6 +220,17 @@ end
 ---@param err OnlineError?
 ---@param what string
 function OnlineGames:failed(err, what)
+    if err and err.code == "lichess_unlinked" then
+        self.lichess.linked = false
+        self.lichess.username = nil
+        self.lichess.games = {}
+        self.lichess.challenges = {}
+        self.lichess.seeking = nil
+        self:save()
+        self:notify("lichessChanged")
+    elseif err and err.code == "lichess_rate_limited" then
+        self.lichess.backoffUntil = self.clock() + (err.retryAfter and err.retryAfter * 1000 or self.config.lichessBackoffMs)
+    end
     if err and err.kind == "auth" then
         self.identity = nil
         self.api:setToken(nil)
@@ -223,25 +275,45 @@ function OnlineGames:update()
         self.lastPoll.move = self.clock()
         self:sendPendingMove()
     end
+    local lichessOk = not self:lichessWaiting()
     if self.mode == "lobby" then
         if self:due("inbox", self.config.lobbyPollMs) then self:refreshInbox() end
         if self:due("lobby", self.config.lobbyPollMs) then self:refreshLobby() end
+        if lichessOk then
+            if self.lichess.link then
+                if self:due("lichessMe", self.config.lichessLinkPollMs) then self:checkLichessLink() end
+            elseif self.lichess.linked == true and self:due("lichess", self.config.lobbyPollMs) then
+                self:refreshLichess()
+            end
+        end
     elseif self.mode == "game" and self.active then
         local interval = self:gamePollInterval()
-        if interval and self.pendingMove == nil and self:due("game", interval) then
+        local isLichess = OnlineApi.isLichess(self.active.id)
+        if interval and self.pendingMove == nil and (lichessOk or not isLichess) and self:due("game", interval) then
             self:refreshGame()
         end
     end
+    if self.lichess.seeking and lichessOk and not self.busy.seek then
+        self:sendSeek()
+    end
+end
+
+-- Lichess asked us to slow down, and the time isn't up yet
+---@return boolean
+function OnlineGames:lichessWaiting()
+    local until_ = self.lichess.backoffUntil
+    return until_ ~= nil and self.clock() < until_
 end
 
 ---@return integer? nil when there's nothing to wait for
 function OnlineGames:gamePollInterval()
     local view = self.active and self.active.view
     if view == nil or view.status == "finished" then return nil end
+    local live = view.clock ~= nil
     if view.status == "active" and view.yourTurn then
-        return self.config.yourTurnPollMs
+        return live and self.config.lichessLiveYourTurnPollMs or self.config.yourTurnPollMs
     end
-    return self.config.opponentTurnPollMs
+    return live and self.config.lichessLiveOpponentPollMs or self.config.opponentTurnPollMs
 end
 
 -- ---------- lists
@@ -302,13 +374,14 @@ function OnlineGames:updateInbox(view)
     for k, v in pairs(view) do
         if k ~= "moves" and k ~= "since" then entry[k] = v end
     end
-    for i, g in ipairs(self.inbox) do
+    local list = OnlineApi.isLichess(view.id) and self.lichess.games or self.inbox
+    for i, g in ipairs(list) do
         if g.id == view.id then
-            self.inbox[i] = entry
+            list[i] = entry
             return
         end
     end
-    table.insert(self.inbox, 1, entry)
+    table.insert(list, 1, entry)
 end
 
 -- ---------- starting games
@@ -386,8 +459,10 @@ function OnlineGames:openGame(id)
     local cached = self.cachedGames[id]
     local view = cached and cached.view
     if view == nil then
-        for _, g in ipairs(self.inbox) do
-            if g.id == id then view = g end
+        for _, list in ipairs({ self.inbox, self.lichess.games }) do
+            for _, g in ipairs(list) do
+                if g.id == id then view = g end
+            end
         end
     end
     self.active = { id = id, view = view or { id = id, status = "waiting", yourTurn = false, ply = 0 },
@@ -461,6 +536,9 @@ function OnlineGames:applyServerGame(view, forceReset)
         active.moves = serverMoves
         self:cacheActive()
         self:notify("gameReset", view, active.moves)
+        if view.clock then
+            self:notify("gameClock", view)
+        end
         return
     end
 
@@ -476,6 +554,9 @@ function OnlineGames:applyServerGame(view, forceReset)
     if before == nil or before.status ~= view.status or before.drawOffer ~= view.drawOffer
         or before.opponent ~= view.opponent or #newMoves > 0 then
         self:notify("gameStatus", view)
+    end
+    if view.clock then
+        self:notify("gameClock", view)
     end
 end
 
@@ -577,4 +658,200 @@ end
 ---@param callback fun(err: OnlineError?)?
 function OnlineGames:draw(action, callback)
     self:gameAction("the draw offer", function(id, cb) self.api:draw(id, action, cb) end, callback)
+end
+
+-- Lichess: call off a game before both sides have moved
+---@param callback fun(err: OnlineError?)?
+function OnlineGames:abort(callback)
+    self:gameAction("aborting", function(id, cb) self.api:abort(id, cb) end, callback)
+end
+
+-- ---------- Lichess (server/src/lichess.ts)
+
+---@return boolean? nil until the server has said
+function OnlineGames:lichessLinked()
+    return self.lichess.linked
+end
+
+-- Start linking: the server gives a code and an address for the player's
+-- phone; while `lichess.link` is set the lobby asks whether it's done.
+---@param callback fun(link: table?, err: OnlineError?)
+function OnlineGames:startLichessLink(callback)
+    self.api:lichessLink(function(result, err)
+        if result then
+            self.lichess.link = { code = result.code, url = result.url, startedAt = self.clock() }
+            self.lastPoll.lichessMe = self.clock()
+            self:notify("lichessChanged")
+        else
+            self:failed(err, "starting the Lichess link")
+        end
+        callback(result, err)
+    end)
+end
+
+-- stop waiting for the phone
+function OnlineGames:cancelLichessLink()
+    self.lichess.link = nil
+    self:notify("lichessChanged")
+end
+
+function OnlineGames:checkLichessLink()
+    if self.busy.lichessMe then return end
+    self.busy.lichessMe = true
+    self.lastPoll.lichessMe = self.clock()
+    self.api:lichessMe(function(result, err)
+        self.busy.lichessMe = false
+        if result then
+            local link = self.lichess.link
+            if link and not result.linked and self.clock() - link.startedAt > LINK_CODE_MS then
+                -- the code ran out before the phone used it
+                self.lichess.link = nil
+                self:notify("lichessChanged")
+            elseif result.linked then
+                self.lichess.link = nil
+                self.lichess.linked = true
+                self.lichess.username = result.username
+                self:save()
+                self.lastPoll.lichess = nil
+                self:notify("lichessChanged")
+            end
+        else
+            self:failed(err, "checking the Lichess link")
+        end
+    end)
+end
+
+---@param callback fun(err: OnlineError?)?
+function OnlineGames:unlinkLichess(callback)
+    self.api:lichessUnlink(function(result, err)
+        if result then
+            self.lichess.linked = false
+            self.lichess.username = nil
+            self.lichess.games = {}
+            self.lichess.challenges = {}
+            self.lichess.seeking = nil
+            self:save()
+            self:notify("lichessChanged")
+        else
+            self:failed(err, "unlinking Lichess")
+        end
+        if callback then callback(err) end
+    end)
+end
+
+-- the Lichess games and challenges (in the lobby, every lobbyPollMs)
+---@param callback fun(err: OnlineError?)?
+function OnlineGames:refreshLichess(callback)
+    if self.busy.lichess then return end
+    self.busy.lichess = true
+    self.lastPoll.lichess = self.clock()
+    self.api:lichessGames(function(result, err)
+        self.busy.lichess = false
+        if result then
+            self.lichess.linked = true
+            self.lichess.username = result.username
+            self.lichess.games = result.games or {}
+            self.lichess.challenges = result.challenges or {}
+            self:save()
+            self:notify("lichessChanged")
+        elseif err and err.code == "lichess_unlinked" and self.lichess.linked ~= true then
+            -- just finding out there's no link yet: not an error to show
+            self.lichess.linked = false
+            self:notify("lichessChanged")
+        elseif err and err.code == "lichess_unlinked" then
+            self:failed(err, "loading Lichess games")
+        elseif err and err.code == "lichess_not_configured" then
+            self.lichess.linked = false
+            self:notify("lichessChanged")
+        else
+            self:failed(err, "loading Lichess games")
+        end
+        if callback then callback(err) end
+    end)
+end
+
+-- Look for an opponent: {days = n} (correspondence: the seek waits on
+-- Lichess) or {minutes = m, increment = s} (real time: asked again until
+-- someone takes it, or cancelSeek()), plus rated = true/false.
+---@param params table
+function OnlineGames:startSeek(params)
+    self.lichess.seeking = params
+    self:notify("lichessChanged")
+end
+
+function OnlineGames:cancelSeek()
+    self.lichess.seeking = nil
+    self:notify("lichessChanged")
+end
+
+---@return table? the seek being repeated
+function OnlineGames:seeking()
+    return self.lichess.seeking
+end
+
+function OnlineGames:sendSeek()
+    local params = self.lichess.seeking
+    if params == nil or self.busy.seek then return end
+    self.busy.seek = true
+    self.api:lichessSeek(params, self.config.lichessHoldTimeoutMs, function(result, err)
+        self.busy.seek = false
+        if result and result.matched and result.gameId then
+            -- (even if the player gave up meanwhile: the game exists now)
+            self.lichess.seeking = nil
+            self.lastPoll.lichess = nil
+            self:notify("lichessGameStarted", result.gameId)
+            self:notify("lichessChanged")
+        elseif result and result.correspondence then
+            self.lichess.seeking = nil
+            self:notify("lichessSeekPosted")
+            self:notify("lichessChanged")
+        elseif result then
+            -- nobody yet: update() asks again while still seeking
+        elseif err and err.kind == "offline" then
+            -- try again (update)
+        else
+            self.lichess.seeking = nil
+            self:failed(err, "finding an opponent")
+            self:notify("lichessChanged")
+        end
+    end)
+end
+
+-- Challenge a Lichess player: {username, days | minutes + increment,
+-- color, rated}. A real-time challenge waits up to ~40 s for an answer.
+---@param params table
+---@param callback fun(result: table?, err: OnlineError?)
+function OnlineGames:challengeLichess(params, callback)
+    self.api:lichessChallenge(params, self.config.lichessHoldTimeoutMs, function(result, err)
+        if result then
+            self.lastPoll.lichess = nil
+            if result.status == "accepted" and result.gameId then
+                self:notify("lichessGameStarted", result.gameId)
+            end
+        else
+            self:failed(err, "challenging " .. tostring(params.username))
+        end
+        callback(result, err)
+    end)
+end
+
+---@param id string
+---@param action "accept"|"decline"|"cancel"
+---@param callback fun(result: table?, err: OnlineError?)
+function OnlineGames:lichessChallengeAction(id, action, callback)
+    self.api:lichessChallengeAction(id, action, function(result, err)
+        if result then
+            for i, c in ipairs(self.lichess.challenges) do
+                if c.id == id then table.remove(self.lichess.challenges, i) break end
+            end
+            self.lastPoll.lichess = nil
+            self:notify("lichessChanged")
+            if action == "accept" and result.gameId then
+                self:notify("lichessGameStarted", result.gameId)
+            end
+        else
+            self:failed(err, "answering the challenge")
+        end
+        callback(result, err)
+    end)
 end

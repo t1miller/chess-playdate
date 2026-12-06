@@ -23,10 +23,22 @@ end
 -- requests wait in `pending` until the test answers them
 local function fakeTransport()
     local t = { pending = {} }
-    function t:request(method, path, headers, body, onDone)
-        self.pending[#self.pending + 1] = { method = method, path = path, headers = headers, body = body, onDone = onDone }
+    function t:request(method, path, headers, body, onDone, timeoutMs)
+        self.pending[#self.pending + 1] = { method = method, path = path, headers = headers, body = body, onDone = onDone,
+            timeoutMs = timeoutMs }
     end
     -- answer the oldest request; returns it so tests can check what was sent
+    -- answer the oldest request to this path
+    function t:answerPath(path, status, body)
+        for i, r in ipairs(self.pending) do
+            if r.path == path then
+                table.remove(self.pending, i)
+                r.onDone(status, body)
+                return r
+            end
+        end
+        error("no request to " .. path)
+    end
     function t:answer(status, body, err)
         local r = table.remove(self.pending, 1)
         assert(r, "no request to answer")
@@ -46,7 +58,9 @@ local function memoryStore(initial)
     return s
 end
 
-local config = { opponentTurnPollMs = 3000, yourTurnPollMs = 20000, lobbyPollMs = 20000 }
+local config = { opponentTurnPollMs = 3000, yourTurnPollMs = 20000, lobbyPollMs = 20000,
+    lichessLiveOpponentPollMs = 1500, lichessLiveYourTurnPollMs = 5000, lichessLinkPollMs = 3000,
+    lichessHoldTimeoutMs = 55000, lichessBackoffMs = 60000 }
 
 local function setup(storeData)
     local transport = fakeTransport()
@@ -61,6 +75,10 @@ local function setup(storeData)
         gameMoves = function(_, moves) events[#events + 1] = "moves " .. table.concat(moves, " ") end,
         gameReset = function(_, moves) events[#events + 1] = "reset " .. table.concat(moves, " ") end,
         gameStatus = function(view) events[#events + 1] = "status " .. view.status end,
+        gameClock = function(view) events[#events + 1] = ("clock %d %d"):format(view.clock.white, view.clock.black) end,
+        lichessChanged = function() events[#events + 1] = "lichess" end,
+        lichessGameStarted = function(id) events[#events + 1] = "started " .. id end,
+        lichessSeekPosted = function() events[#events + 1] = "seek posted" end,
         error = function(err) events[#events + 1] = "error " .. err.kind end,
     })
     local env = { transport = transport, games = games, store = store, events = events }
@@ -304,6 +322,169 @@ do
     eq(r.path, "/games/join", "join by code path")
     eq(r.body.code, "abcd", "code sent")
     eq(joined.id, "g5", "joined")
+end
+
+-- ---------- Lichess: linking
+
+do
+    local env = setup(registered())
+    env.games:setMode("lobby")
+    env.games:update()
+    eq(#env.transport.pending, 2, "not linked yet: no Lichess polling")
+    env.transport:answer(200, { games = {} })
+    env.transport:answer(200, { games = {} })
+
+    -- the Lichess tab asks once
+    env.games:refreshLichess()
+    env.transport:answer(403, { error = "lichess_unlinked", message = "link first" })
+    eq(env.games:lichessLinked(), false, "not linked")
+
+    local link
+    env.games:startLichessLink(function(l) link = l end)
+    local r = env.transport:answer(200, { code = "WXYZ", url = "https://srv/l/WXYZ", expiresAt = 1 })
+    eq(r.path, "/lichess/link", "link path")
+    eq(link.code, "WXYZ", "the code")
+    eq(env.games.lichess.link.code, "WXYZ", "linking in progress")
+
+    -- the lobby asks every few seconds whether the phone has approved
+    env.advance(3000)
+    env.games:update()
+    local asked
+    for _, p in ipairs(env.transport.pending) do
+        if p.path == "/lichess/me" then asked = p end
+    end
+    eq(asked ~= nil, true, "asks if linked")
+    for i = #env.transport.pending, 1, -1 do
+        local p = env.transport.pending[i]
+        if p.path == "/lichess/me" then
+            table.remove(env.transport.pending, i)
+            p.onDone(200, { linked = true, username = "Tester" })
+        end
+    end
+    eq(env.games:lichessLinked(), true, "linked")
+    eq(env.games.lichess.username, "Tester", "username")
+    eq(env.games.lichess.link, nil, "done linking")
+    eq(env.store.data.lichess.username, "Tester", "remembered")
+end
+
+-- ---------- Lichess: games, live clocks, rate limits
+
+do
+    local data = registered()
+    data.lichess = { linked = true, username = "Tester", games = {} }
+    local env = setup(data)
+    env.games:setMode("lobby")
+    env.games:update()
+    local paths = {}
+    for _, p in ipairs(env.transport.pending) do paths[#paths + 1] = p.path end
+    eq(table.concat(paths, " "), "/games /lobby /lichess/games", "a linked account is polled with the lobby")
+    env.transport:answer(200, { games = {} })
+    env.transport:answer(200, { games = {} })
+    env.transport:answer(200, { username = "Tester", games = { view({ id = "li_AbCd1234", source = "lichess" }) },
+        challenges = { { id = "Chal0001", direction = "in", opponent = "dave", speed = "rapid", timeControl = "10+0" } } })
+    eq(#env.games.lichess.games, 1, "a Lichess game")
+    eq(#env.games.inbox, 0, "kept apart from our games")
+    eq(#env.games.lichess.challenges, 1, "a challenge")
+
+    -- a live game: its own endpoints, quicker polling, clocks every poll
+    env.clearEvents()
+    env.games:openGame("li_AbCd1234")
+    local r = env.transport:answer(200, view({ id = "li_AbCd1234", since = 0, moves = { "e2e4" }, ply = 1, yourTurn = false,
+        myColor = "black", clock = { white = 600000, black = 600000, increment = 0 } }))
+    eq(r.path, "/lichess/games/li_AbCd1234?since=0", "Lichess game path")
+    eq(env.events[#env.events], "clock 600000 600000", "clock reported")
+    eq(env.games:gamePollInterval(), 1500, "live opponent's turn: 1.5 s")
+    env.advance(1500)
+    env.games:update()
+    r = env.transport:answer(200, view({ id = "li_AbCd1234", since = 1, moves = {}, ply = 1, yourTurn = false,
+        myColor = "black", clock = { white = 598500, black = 600000, increment = 0 } }))
+    eq(env.events[#env.events], "clock 598500 600000", "clock synced on every poll, even without news")
+
+    -- Lichess says slow down: wait a minute
+    env.advance(1500)
+    env.games:update()
+    env.transport:answer(429, { error = "lichess_rate_limited", message = "slow", retryAfter = 60 })
+    env.advance(30000)
+    env.games:update()
+    eq(#env.transport.pending, 0, "waits after a 429")
+    env.advance(31000)
+    env.games:update()
+    eq(#env.transport.pending, 1, "then asks again")
+    env.transport:answer(200, view({ id = "li_AbCd1234", since = 1, moves = {}, ply = 1, yourTurn = false,
+        myColor = "black", clock = { white = 500000, black = 600000, increment = 0 } }))
+
+    -- moves and resigning use the Lichess paths too
+    env.games:submitMove("e7e5")
+    r = env.transport:answer(200, view({ id = "li_AbCd1234", since = 1, moves = { "e7e5" }, ply = 2, yourTurn = false, myColor = "black" }))
+    eq(r.path, "/lichess/games/li_AbCd1234/moves", "Lichess move path")
+    env.games:abort()
+    r = env.transport:answer(200, view({ id = "li_AbCd1234", status = "finished", reason = "aborted", ply = 2, myColor = "black" }))
+    eq(r.path, "/lichess/games/li_AbCd1234/abort", "abort path")
+
+    -- an unlinked token on the server: back to "link your account"
+    env.games:refreshLichess()
+    env.transport:answer(403, { error = "lichess_unlinked", message = "link again" })
+    eq(env.games:lichessLinked(), false, "unlinked")
+    eq(#env.games.lichess.games, 0, "games forgotten")
+end
+
+-- ---------- Lichess: seeking and challenges
+
+do
+    local data = registered()
+    data.lichess = { linked = true, username = "Tester", games = {} }
+    local env = setup(data)
+    env.games:setMode("lobby")
+    env.games:update()
+    for _ = 1, 3 do env.transport:answer(200, { games = {}, challenges = {}, username = "Tester" }) end
+    env.clearEvents()
+
+    -- a live seek is asked again until someone takes it
+    env.games:startSeek({ minutes = 10, increment = 0, rated = true })
+    env.games:update()
+    local r = env.transport:answer(200, { matched = false })
+    eq(r.path, "/lichess/seek", "seek path")
+    eq(r.body.minutes, 10, "seek minutes")
+    eq(r.timeoutMs, 55000, "the server holds it open: a long timeout")
+    env.games:update()
+    r = env.transport:answer(200, { matched = true, gameId = "li_Seek0001" })
+    eq(env.games:seeking(), nil, "done seeking")
+    local started = false
+    for _, e in ipairs(env.events) do if e == "started li_Seek0001" then started = true end end
+    eq(started, true, "the game starts")
+    env.games:update()
+    -- (a matched seek refreshes the Lichess list, but asks no more)
+    env.transport:answerPath("/lichess/games", 200, { games = {}, challenges = {}, username = "Tester" })
+    eq(#env.transport.pending, 0, "no more seeks")
+
+    -- correspondence seeks wait on Lichess
+    env.clearEvents()
+    env.games:startSeek({ days = 3 })
+    env.games:update()
+    env.transport:answerPath("/lichess/seek", 200, { matched = false, correspondence = true, seekId = "s1" })
+    eq(env.games:seeking(), nil, "posted, not repeated")
+    eq(env.events[2], "seek posted", "seek posted")
+
+    -- cancelling stops the repeats
+    env.games:startSeek({ minutes = 15, increment = 10 })
+    env.games:update()
+    env.games:cancelSeek()
+    env.transport:answer(200, { matched = false })
+    env.games:update()
+    eq(#env.transport.pending, 0, "cancelled")
+
+    -- challenges
+    local result
+    env.games:challengeLichess({ username = "friend", minutes = 5, increment = 3 }, function(res) result = res end)
+    r = env.transport:answer(200, { status = "accepted", gameId = "li_Chal0001" })
+    eq(r.path, "/lichess/challenge", "challenge path")
+    eq(result.status, "accepted", "accepted")
+    env.games.lichess.challenges = { { id = "Chal0009", direction = "in", opponent = "dave", speed = "rapid",
+        timeControl = "10+0", rated = false, color = "random" } }
+    env.games:lichessChallengeAction("Chal0009", "accept", function(res) result = res end)
+    r = env.transport:answer(200, { ok = true, gameId = "li_Chal0009" })
+    eq(r.path, "/lichess/challenges/Chal0009/accept", "accept path")
+    eq(#env.games.lichess.challenges, 0, "challenge answered")
 end
 
 print(("%d checks, %d failures"):format(checks, failures))

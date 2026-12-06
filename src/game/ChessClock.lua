@@ -32,6 +32,7 @@
 ---@field sideToMove ClockSide
 ---@field runningSince integer? when the side to move's clock started, while it runs
 ---@field paused boolean
+---@field serverKept boolean? the times come from a server (Lichess), which also decides timeouts
 ChessClock = {}
 ChessClock.__index = ChessClock
 
@@ -70,6 +71,33 @@ function ChessClock.new(control, now)
     self.runningSince = nil
     self.paused = false
     return self
+end
+
+-- Clocks kept by a server (a Lichess game): sync() sets them from what it
+-- reports, they run locally in between, and they never flag (the server
+-- ends the game on time).
+---@param incrementMs integer
+---@param now fun(): integer
+---@return ChessClock
+function ChessClock.remote(incrementMs, now)
+    local self = ChessClock.new({ key = "remote", label = "Online", detail = "", baseMs = 0, incrementMs = incrementMs }, now)
+    self.serverKept = true
+    return self
+end
+
+-- set the clocks to what the server reports: ms left for each side, as of
+-- now, and the side to move after `ply` moves
+---@param whiteMs integer
+---@param blackMs integer
+---@param ply integer
+function ChessClock:sync(whiteMs, blackMs, ply)
+    self.remaining = { white = whiteMs, black = blackMs }
+    self.ply = ply
+    self.sideToMove = ply % 2 == 0 and "white" or "black"
+    self.runningSince = nil
+    if not self.paused then
+        self:resume()
+    end
 end
 
 -- true once both sides have moved: from then on the side to move's clock runs
@@ -137,6 +165,7 @@ end
 -- runs, so only it can run out)
 ---@return ClockSide?
 function ChessClock:flagged()
+    if self.serverKept then return nil end
     if self:timeLeft(self.sideToMove) <= 0 and self:started() then
         return self.sideToMove
     end

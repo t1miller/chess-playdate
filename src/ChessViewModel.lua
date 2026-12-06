@@ -809,6 +809,12 @@ function ChessViewModel:setupOnline()
         gameMoves = function(_, moves) self:onOnlineMoves(moves) end,
         gameReset = function(view, moves) self:showOnlineGame(view, moves) end,
         gameStatus = function(view) self:onOnlineStatus(view) end,
+        gameClock = function(view) self:syncOnlineClock(view) end,
+        lichessChanged = function() self.lobby:refresh() end,
+        lichessGameStarted = function(id) self:onLichessGameStarted(id) end,
+        lichessSeekPosted = function()
+            self.lobby:setMessage("Looking for an opponent; the game shows here when someone joins")
+        end,
         error = function(err, what) self:onOnlineError(err, what) end,
     })
     GameLoop.addUpdater(function()
@@ -852,6 +858,10 @@ end
 -- B in the lobby: back to the game on this Playdate
 function ChessViewModel:closeLobby()
     self.lobby:hide()
+    -- a Lichess seek only goes on while the lobby is open
+    if self.online:seeking() then
+        self.online:cancelSeek()
+    end
     local puzzles = self.lobbyFromPuzzles
     if puzzles ~= nil then
         -- opened from the puzzles: back to them
@@ -910,8 +920,15 @@ function ChessViewModel:showOnlineGame(view, moves)
         self:changeColor()
     end
     self.chessGame:startRemoteGame(white)
-    -- online games are untimed (the game on this Playdate keeps its clock in the save)
-    self:setClock(nil)
+    -- our own online games are untimed; a live Lichess game has Lichess's
+    -- clocks (the game on this Playdate keeps its clock in the save)
+    if view.clock then
+        local clock = ChessClock.remote(view.clock.increment, playdate.getCurrentTimeMilliseconds)
+        self:setClock(clock.control, clock)
+        clock:sync(view.clock.white, view.clock.black, view.ply)
+    else
+        self:setClock(nil)
+    end
     self.history:reset(self.chessGame:getBoard())
     for _, uci in ipairs(moves) do
         local move = self.chessGame:applyRemoteMove(uci)
@@ -951,15 +968,35 @@ function ChessViewModel:applyOnlineView(view)
     self.onlineView = view
     -- no moves until someone joins, nor after the game ends
     self.chessGame.remotePaused = view.status ~= "active"
-    self.chessGame:setServerResult(view.status == "finished" and view.result or nil, view.reason)
+    local finished = view.status == "finished"
+    self.chessGame:setServerResult(finished and view.result or nil, finished and view.reason or nil)
     self:showOnlineStatus()
 end
 
 function ChessViewModel:showOnlineStatus()
     local active = self.online:activeGame()
     if active and self.chessGame.remote then
+        -- under the clocks in a live Lichess game, one line
+        self.onlineStatus:setCompact(self.clock ~= nil)
         self.onlineStatus:showGame(active.view, self.online:hasPendingMove())
     end
+end
+
+-- a live Lichess game's clocks, as Lichess reported them just now
+---@param view GameView
+function ChessViewModel:syncOnlineClock(view)
+    local clock = self.clock
+    if not self.chessGame.remote or clock == nil or not clock.serverKept or view.clock == nil then return end
+    clock:sync(view.clock.white, view.clock.black, view.ply)
+    self.clockPanel:refresh()
+end
+
+-- a Lichess seek or challenge became a game: open it
+---@param id string
+function ChessViewModel:onLichessGameStarted(id)
+    playGameStartSound()
+    self.toast:show("Game on!", 45)
+    self:openOnlineGame(id)
 end
 
 -- the opponent's moves arrived
@@ -1072,6 +1109,9 @@ function ChessViewModel:showOnlineOptions()
                 end)
             end)
         end
+        if view.canAbort then
+            add("Abort", function() self.online:abort(done) end)
+        end
         add("Resign", function()
             local confirm = ChoiceDialog("Resign?", {
                 { label = "Keep playing", run = function() end },
@@ -1082,10 +1122,21 @@ function ChessViewModel:showOnlineOptions()
         end)
     end
     add("Back to lobby", function() self:showLobby() end)
-    local dialog = ChoiceDialog("Online Game", choices)
+    local dialog = ChoiceDialog(view.source == "lichess" and "Lichess Game" or "Online Game", choices)
     self.lastChoiceDialog = dialog
     dialog:show()
     return dialog
+end
+
+-- what a difficulty level is, after choosing it in the menu
+---@param level Level
+---@return Toast
+function ChessViewModel:showDifficultyToast(level)
+    local difficultyToast = Toast(200, 25)
+    local search = level.search:gsub("^%l", string.upper)
+    difficultyToast:show(("%s: %s\nRated about %d\n%s\nMore: new game > About"):format(
+        Levels.name(level), level.title, level.rating, search), 180)
+    return difficultyToast
 end
 
 -- the system menu's items: for a game, difficulty / new game / undo (or
@@ -1120,10 +1171,7 @@ function ChessViewModel:setupMenu()
         local level = Levels.get(value)
         if level == nil then return end
 
-        local difficultyToast = Toast(200,25)
-        local search = level.search:gsub("^%l", string.upper)
-        difficultyToast:show(("%s: %s\nRated about %d\n%s\nMore: new game > About"):format(
-            Levels.name(level), level.title, level.rating, search), 180)
+        self:showDifficultyToast(level)
 
         self.difficulty = value
         self.chessGame:setDifficulty(level)
@@ -1479,6 +1527,17 @@ function ChessViewModel:updateClock()
     local clock = self.clock
     if clock == nil then return end
     local game = self.chessGame
+    if clock.serverKept then
+        -- a live Lichess game: its clocks tick between polls; Lichess ends
+        -- the game on time
+        if game.remote and not game:isGameOver() and not self.lobby:isShowing() then
+            clock:resume()
+        else
+            clock:pause()
+        end
+        self.clockPanel:refresh()
+        return
+    end
     local playing = self.isGameReady and not game.remote and not game:isGameOver()
         and not game:isGameLoading() and not self.lobby:isShowing() and not self.about:isShowing()
     if playing then

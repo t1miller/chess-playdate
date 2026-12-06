@@ -95,6 +95,30 @@ function Dialog:setButtonCallbacks(aButtonCallback, bButtonCallback)
 	}
 end
 
+-- Widen the box (up to most of the screen) so the title, description and
+-- buttons fit, keeping the title and description centred and the buttons'
+-- block centred too.
+function Dialog:fitText()
+    local margin = 16
+    local buttonsW = 0
+    for line in (self.buttonText .. "\n"):gmatch("(.-)\n") do
+        buttonsW = math.max(buttonsW, self.buttonFont:getTextWidth(line))
+    end
+    local needed = math.max(self.titleFont:getTextWidth(self.title), self.descriptionFont:getTextWidth(self.description),
+        buttonsW) + 2 * margin
+    local width = math.min(392, math.max(self.width, needed))
+    if width ~= self.width then
+        self.width = width
+        self:setSize(self.width, self.height)
+    end
+    self.titleX = self.width / 2
+    self.descriptionX = self.width / 2
+    if self.buttonAlignment == kTextAlignment.left then
+        self.buttonX = (self.width - buttonsW) // 2
+    end
+    self:markDirty()
+end
+
 ---@param isUserWhite boolean
 ---@param status GameStatus
 function Dialog:setTitleAndDescription(isUserWhite, status)
@@ -125,6 +149,9 @@ function Dialog:setTitleAndDescription(isUserWhite, status)
     elseif status == GAME_STATUS.OPPONENT_WON then
         self.title = "Checkmate!"
         self.description = iif(isUserWhite, "Black won", "White won")
+    elseif status == GAME_STATUS.ABORTED then
+        self.title = "Aborted"
+        self.description = "Game called off"
     elseif status == GAME_STATUS.OPPONENT_RESIGNED then
         self.title = "You won!"
         self.description = "Opponent resigned"
@@ -159,6 +186,7 @@ function Dialog:setTitleAndDescription(isUserWhite, status)
         self.title = iif(isUserWhite,"Black Resigned!", "White Resigned!")
         self.description = iif(isUserWhite, "White won", "Black won")
     end
+    self:fitText()
 end
 
 ---@param titleAlignment integer?

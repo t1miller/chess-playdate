@@ -18,6 +18,7 @@
 ---@field code string?
 ---@field message string
 ---@field game table? with a conflict, the game as the server has it
+---@field retryAfter integer? seconds to wait (Lichess asked us to slow down)
 
 ---@alias OnlineCallback fun(result: table?, err: OnlineError?)
 
@@ -59,7 +60,8 @@ end
 ---@param path string
 ---@param body table?
 ---@param callback OnlineCallback
-function OnlineApi:call(method, path, body, callback)
+---@param timeoutMs integer? for requests the server holds open
+function OnlineApi:call(method, path, body, callback, timeoutMs)
     local headers = { ["Accept"] = "application/json" }
     if self.token then
         headers["Authorization"] = "Bearer " .. self.token
@@ -93,8 +95,25 @@ function OnlineApi:call(method, path, body, callback)
             code = decoded.error,
             message = decoded.message or ("Server error " .. status .. "."),
             game = decoded.game,
+            retryAfter = decoded.retryAfter,
         })
-    end)
+    end, timeoutMs)
+end
+
+-- Lichess games have ids "li_..." and their own endpoints (server/src/lichess.ts)
+---@param id string
+---@return string
+local function gamePath(id)
+    if id:sub(1, 3) == "li_" then
+        return "/lichess/games/" .. id
+    end
+    return "/games/" .. id
+end
+
+---@param id string
+---@return boolean
+function OnlineApi.isLichess(id)
+    return type(id) == "string" and id:sub(1, 3) == "li_"
 end
 
 -- ---------- endpoints
@@ -139,7 +158,7 @@ end
 ---@param since integer
 ---@param callback OnlineCallback GameView with since and moves
 function OnlineApi:getGame(id, since, callback)
-    self:call("GET", "/games/" .. id .. "?since=" .. math.floor(since), nil, callback)
+    self:call("GET", gamePath(id) .. "?since=" .. math.floor(since), nil, callback)
 end
 
 ---@param id string
@@ -147,24 +166,77 @@ end
 ---@param uci string
 ---@param callback OnlineCallback GameView with since and moves
 function OnlineApi:move(id, ply, uci, callback)
-    self:call("POST", "/games/" .. id .. "/moves", { ply = ply, uci = uci }, callback)
+    self:call("POST", gamePath(id) .. "/moves", { ply = ply, uci = uci }, callback)
 end
 
 ---@param id string
 ---@param callback OnlineCallback GameView
 function OnlineApi:resign(id, callback)
-    self:call("POST", "/games/" .. id .. "/resign", nil, callback)
+    self:call("POST", gamePath(id) .. "/resign", nil, callback)
 end
 
 ---@param id string
 ---@param action "offer"|"accept"|"decline"
 ---@param callback OnlineCallback GameView
 function OnlineApi:draw(id, action, callback)
-    self:call("POST", "/games/" .. id .. "/draw", { action = action }, callback)
+    self:call("POST", gamePath(id) .. "/draw", { action = action }, callback)
 end
 
 ---@param id string
 ---@param callback OnlineCallback {ok = true}
 function OnlineApi:cancel(id, callback)
     self:call("POST", "/games/" .. id .. "/cancel", nil, callback)
+end
+
+-- ---------- Lichess (server/src/lichess.ts)
+
+-- Lichess calls a game off before both sides have moved
+---@param id string
+---@param callback OnlineCallback GameView
+function OnlineApi:abort(id, callback)
+    self:call("POST", gamePath(id) .. "/abort", nil, callback)
+end
+
+---@param callback OnlineCallback {code, url, expiresAt}
+function OnlineApi:lichessLink(callback)
+    self:call("POST", "/lichess/link", nil, callback)
+end
+
+---@param callback OnlineCallback {linked, username?, expiresAt?}
+function OnlineApi:lichessMe(callback)
+    self:call("GET", "/lichess/me", nil, callback)
+end
+
+---@param callback OnlineCallback {ok}
+function OnlineApi:lichessUnlink(callback)
+    self:call("DELETE", "/lichess/link", nil, callback)
+end
+
+---@param callback OnlineCallback {username, games = {GameView}, challenges = {LichessChallenge}}
+function OnlineApi:lichessGames(callback)
+    self:call("GET", "/lichess/games", nil, callback)
+end
+
+-- {days = n} or {minutes = m, increment = s}, plus rated; the server holds
+-- a live seek open for a while
+---@param params table
+---@param timeoutMs integer
+---@param callback OnlineCallback {matched, gameId?, correspondence?}
+function OnlineApi:lichessSeek(params, timeoutMs, callback)
+    self:call("POST", "/lichess/seek", params, callback, timeoutMs)
+end
+
+-- {username, days | minutes + increment, color, rated}
+---@param params table
+---@param timeoutMs integer
+---@param callback OnlineCallback {status = "waiting"|"accepted"|"declined"|"not_accepted"|..., gameId?}
+function OnlineApi:lichessChallenge(params, timeoutMs, callback)
+    self:call("POST", "/lichess/challenge", params, callback, timeoutMs)
+end
+
+---@param id string the challenge's id
+---@param action "accept"|"decline"|"cancel"
+---@param callback OnlineCallback {ok, gameId?}
+function OnlineApi:lichessChallengeAction(id, action, callback)
+    self:call("POST", "/lichess/challenges/" .. id .. "/" .. action, nil, callback)
 end
