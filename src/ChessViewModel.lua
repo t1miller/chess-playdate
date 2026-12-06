@@ -1128,6 +1128,17 @@ function ChessViewModel:showOnlineOptions()
     return dialog
 end
 
+-- what a difficulty level is, after choosing it in the menu
+---@param level Level
+---@return Toast
+function ChessViewModel:showDifficultyToast(level)
+    local difficultyToast = Toast(200, 25)
+    local search = level.search:gsub("^%l", string.upper)
+    difficultyToast:show(("%s: %s\nRated about %d\n%s\nMore: new game > About"):format(
+        Levels.name(level), level.title, level.rating, search), 180)
+    return difficultyToast
+end
+
 -- the system menu's items: for a game, difficulty / new game / undo (or
 -- game options online); for puzzles, level / new game / skip. Called again
 -- when the mode changes.
@@ -1160,10 +1171,7 @@ function ChessViewModel:setupMenu()
         local level = Levels.get(value)
         if level == nil then return end
 
-        local difficultyToast = Toast(200,25)
-        local search = level.search:gsub("^%l", string.upper)
-        difficultyToast:show(("%s: %s\nRated about %d\n%s\nMore: new game > About"):format(
-            Levels.name(level), level.title, level.rating, search), 180)
+        self:showDifficultyToast(level)
 
         self.difficulty = value
         self.chessGame:setDifficulty(level)

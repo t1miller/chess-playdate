@@ -1,5 +1,5 @@
 # Cloudflare Worker for online play. See README.md in this folder.
-name = "chess-playdate"
+name = "c"
 main = "src/index.ts"
 compatibility_date = "2025-06-01"
 

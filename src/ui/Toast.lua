@@ -53,12 +53,13 @@ function Toast:show(text, duration, enableProgress)
         end
         gfx.pushContext()
             gfx.setFont(self.font)
-            local width, height = gfx.getTextSize(self.text)
+            local text = plainText(self.text)
+            local width, height = gfx.getTextSize(text)
             gfx.fillRoundRect(self.x-width/2-self.padding/2, self.y-self.padding/2, width+self.padding, height+self.padding, 9)
             gfx.setColor(gfx.kColorWhite)
             gfx.drawRoundRect(self.x-width/2-self.padding/2, self.y-self.padding/2, width+self.padding, height+self.padding, 9)
             gfx.setImageDrawMode(gfx.kDrawModeFillWhite)
-            gfx.drawTextAligned(self.text, self.x, self.y, kTextAlignment.center)
+            gfx.drawTextAligned(text, self.x, self.y, kTextAlignment.center)
         gfx.popContext()
     end
 end

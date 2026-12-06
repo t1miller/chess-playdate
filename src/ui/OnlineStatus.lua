@@ -2,6 +2,8 @@ import "CoreLibs/object"
 import "CoreLibs/sprites"
 import "CoreLibs/graphics"
 
+import 'helper/Utils'
+
 -- OnlineStatus: beside the board in an online game, who you're playing and
 -- whose turn it is (or that the game is waiting for an opponent, or a move
 -- hasn't reached the server yet).
@@ -113,12 +115,12 @@ function OnlineStatus:draw()
             local second = self.lines[2] or ""
             local text = (second == "Your turn" or second == "Their turn") and (self.lines[1] or "") or second
             gfx.setFont(self.font)
-            gfx.drawTextInRect(text, 8, 2, self.width - 16, 20, nil, "...")
+            gfx.drawTextInRect(plainText(text), 8, 2, self.width - 16, 20, nil, "...")
         else
             gfx.setFont(self.boldFont)
-            gfx.drawTextInRect(self.lines[1] or "", 8, 3, self.width - 16, 22, nil, "...")
+            gfx.drawTextInRect(plainText(self.lines[1] or ""), 8, 3, self.width - 16, 22, nil, "...")
             gfx.setFont(self.font)
-            gfx.drawTextInRect(self.lines[2] or "", 8, 25, self.width - 16, 20, nil, "...")
+            gfx.drawTextInRect(plainText(self.lines[2] or ""), 8, 25, self.width - 16, 20, nil, "...")
         end
     gfx.popContext()
 end

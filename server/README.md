@@ -106,10 +106,12 @@ export PATH=~/.local/node22/bin:$PATH
 npx wrangler login
 npx wrangler d1 create chess           # copy the database_id it prints into wrangler.toml
 npm run db:migrate:remote
-npm run deploy                         # prints https://chess-playdate.<you>.workers.dev
+npm run deploy                         # prints https://c.<you>.workers.dev
 ```
 
-Deployed at `https://chess-playdate.chess-playdate-server.workers.dev`
+Deployed at `https://c.pdchess.workers.dev` (the Worker is named `c` and the
+account's workers.dev subdomain is `pdchess`, to keep the Lichess link
+address the Playdate shows short)
 (database `chess`, id in `wrangler.toml`). After changing the server: run
 `npm run db:migrate:remote` if there's a new migration, then `npm run deploy`.
 A new workers.dev subdomain takes a few minutes to get its HTTPS certificate.
@@ -120,7 +122,7 @@ host name (without `https://`) and rebuild the game.
 Try the deployed server with the bot:
 
 ```sh
-SERVER=https://chess-playdate.<you>.workers.dev npm run bot
+SERVER=https://c.<you>.workers.dev npm run bot
 ```
 
 ### Network test in the Simulator

@@ -1194,7 +1194,11 @@ SimTest.add("app: Lichess: link, find an opponent, and play with Lichess's clock
 
     -- linking: a code to enter on the phone, until Lichess says yes
     vm.lobby:activate()
-    server:answer("/lichess/link", 200, { code = "WXYZ", url = "https://chess-playdate.example.dev/l/WXYZ", expiresAt = 1 })
+    local linkUrl = "https://c.pdchess.workers.dev/l/WXYZ"
+    server:answer("/lichess/link", 200, { code = "WXYZ", url = linkUrl, expiresAt = 1 })
+    -- a QR code of the address, for the phone's camera
+    SimTest.waitUntil(function() return vm.lobby.qrImage ~= nil end, 10, "the QR code")
+    SimTest.expectEq(vm.lobby.qrFor, linkUrl, "encodes the address")
     SimTest.waitFrames(2)
     SimTest.screenshot("50_lichess_link")
     server:answer("/lichess/me", 200, { linked = false })
@@ -1280,5 +1284,108 @@ SimTest.add("app: Lichess: link, find an opponent, and play with Lichess's clock
     waitForGameReady()
     SimTest.expect(not vm.chessGame.remote, "local game again")
     SimTest.expect(vm.clock == nil, "no Lichess clocks")
+    vm.online.lichess = { linked = false, games = {}, challenges = {} }
+end)
+
+-- ---------- gallery: every dialog, list and toast, for checking the layout
+-- by eye (screenshots 60-99)
+
+SimTest.add("app: gallery of dialogs and lists", function()
+    startAppGame(true)
+    local function shot(name)
+        SimTest.waitFrames(3)
+        SimTest.screenshot(name)
+    end
+
+    -- new game list, first and a lower row highlighted
+    local d = vm:showNewGameDialog()
+    shot("60_new_game")
+    d.selected = 5
+    d:markDirty()
+    shot("61_new_game_learning_highlighted")
+    d:dismiss()
+
+    -- game type, a row with a detail highlighted
+    d = vm:showGameTypeDialog(function() end)
+    d.selected = 3
+    d:markDirty()
+    shot("62_game_type_highlighted")
+    d:dismiss()
+
+    -- choose side (two-button dialog)
+    local side = vm:showChooseColorDialog()
+    shot("63_choose_side")
+    side:dismiss()
+
+    -- puzzle levels
+    d = vm:showPuzzleLevelDialog()
+    d.selected = 2
+    d:markDirty()
+    shot("64_puzzle_levels_highlighted")
+    d:dismiss()
+
+    -- end-of-game dialogs
+    for i, status in ipairs({ GAME_STATUS.USER_WON, GAME_STATUS.COMPUTER_WON, GAME_STATUS.DRAW_BY_REPETITION,
+        GAME_STATUS.INSUFFICIENT_MATERIAL, GAME_STATUS.STALEMATE, GAME_STATUS.USER_OUT_OF_TIME,
+        GAME_STATUS.DRAW_OUT_OF_TIME, GAME_STATUS.OPPONENT_TIMED_OUT, GAME_STATUS.YOU_TIMED_OUT,
+        GAME_STATUS.ABORTED, GAME_STATUS.OPPONENT_RESIGNED, GAME_STATUS.DRAW_AGREED }) do
+        vm:showEndGameDialog(status)
+        shot(("%d_end_%s"):format(64 + i, status:lower()))
+        vm.endGameDialog:dismiss()
+    end
+
+    -- toasts
+    vm:showDifficultyToast(assert(Levels.get("level 6")))
+    shot("80_difficulty_toast")
+    SimTest.waitFrames(200)
+    vm.toast:show("Thinking of a hint...", 30)
+    shot("81_toast")
+    SimTest.waitFrames(40)
+
+    -- the lobby's Lichess dialogs
+    vm.online.lichess = { linked = true, username = "Tester", challenges = {}, games = {
+        { id = "li_AbCd1234", code = "", visibility = "open", status = "active", myColor = "white",
+          opponent = "magnus_fan_2007", opponentRating = 1580, yourTurn = false, ply = 4, updatedAt = 1,
+          speed = "correspondence", source = "lichess" } } }
+    vm.online.busy, vm.online.lastPoll = { lichess = true, inbox = true, lobby = true }, {}
+    vm:showLobby()
+    vm.lobby:switchTab(3)
+    vm.lobby.selected[3] = 3
+    vm.lobby:markDirty()
+    shot("82_lichess_tab_game_highlighted")
+    vm.lobby:seekLichess()
+    local controls = assert(vm.lobby.lastChoiceDialog)
+    controls.selected = 3
+    controls:markDirty()
+    shot("83_find_opponent")
+    controls:choose(3)
+    shot("84_rated")
+    vm.lobby.lastChoiceDialog:dismiss()
+    vm.lobby:pickTimeControl("vs magnus_fan_2007", { { label = "Correspondence", detail = "3 days", days = 3 },
+        { label = "Blitz", detail = "5+3" }, { label = "Rapid", detail = "10+0" }, { label = "Rapid", detail = "15+10" },
+        { label = "Classical", detail = "30+20" } }, function() end)
+    shot("85_challenge_controls")
+    vm.lobby.lastChoiceDialog:dismiss()
+    vm.lobby:answerChallenge("Chal0001", "dave (1450) challenges you")
+    shot("86_answer_challenge")
+    vm.lobby.lastChoiceDialog:dismiss()
+    vm.lobby:unlinkLichess()
+    shot("87_unlink")
+    vm.lobby.lastChoiceDialog:dismiss()
+    vm.lobby:setMessage(nil)
+    vm.lobby:switchTab(1)
+    vm:closeLobby()
+    waitForGameReady()
+    vm.online.busy = {}
+
+    -- online game options (a Lichess game before both have moved)
+    vm.onlineView = { id = "li_AbCd1234", code = "", visibility = "open", status = "active", myColor = "white",
+        yourTurn = true, ply = 1, updatedAt = 1, source = "lichess", canAbort = true, drawOffer = "opponent" }
+    d = assert(vm:showOnlineOptions())
+    d.selected = 3
+    d:markDirty()
+    shot("88_lichess_options")
+    d:dismiss()
+    vm.onlineView = nil
     vm.online.lichess = { linked = false, games = {}, challenges = {} }
 end)

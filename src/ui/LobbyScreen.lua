@@ -2,8 +2,10 @@ import "CoreLibs/object"
 import "CoreLibs/sprites"
 import "CoreLibs/graphics"
 import "CoreLibs/keyboard"
+import "CoreLibs/qrcode"
 
 import 'ui/ChoiceDialog'
+import 'helper/Utils'
 
 -- LobbyScreen: the online lobby, drawn over the whole screen.
 --
@@ -28,6 +30,8 @@ local VISIBLE_ROWS <const> = 6
 local FOOTER_Y <const> = 218
 
 local NAME_PATTERN <const> = "^[%w_]+$"
+-- the Lichess link's QR code, at most this wide and tall
+local QR_SIZE <const> = 150
 
 ---@class LobbyRow
 ---@field kind "register"|"new"|"code"|"game"|"open"|"none"|"liLink"|"liSeek"|"liChallenge"|"liIn"|"liOut"|"liUnlink"
@@ -56,6 +60,8 @@ local NAME_PATTERN <const> = "^[%w_]+$"
 ---@field bigFont _Font the Lichess link code
 ---@field seekLabel string? what the Lichess seek is for, e.g. "Rapid 10+0"
 ---@field drawnPhase integer? the dots' last drawn step
+---@field qrImage _Image? the Lichess link address as a QR code
+---@field qrFor string? the address qrImage encodes (or is being made for)
 ---@field inputHandler table
 
 class('LobbyScreen').extends(gfx.sprite)
@@ -166,7 +172,7 @@ local function lichessGameRow(g)
         row.text = row.text .. " (" .. g.opponentRating .. ")"
     end
     if g.speed and g.status == "active" then
-        row.detail = row.detail .. " · " .. g.speed
+        row.detail = row.detail .. ", " .. g.speed
     end
     return row
 end
@@ -608,15 +614,58 @@ function LobbyScreen:update()
     end
 end
 
+-- the link address as a QR code, made in the background (a few frames);
+-- the panel shows it once it's ready
+---@param url string
+function LobbyScreen:makeQRCode(url)
+    if self.qrFor == url then return end
+    self.qrFor = url
+    self.qrImage = nil
+    gfx.generateQRCode(url, QR_SIZE, function(image)
+        if self.qrFor == url then
+            self.qrImage = image
+            self:markDirty()
+        end
+    end)
+end
+
+-- the link panel: a QR code to scan with the phone, and the address and
+-- code to type instead
+function LobbyScreen:drawLinkPanel()
+    local link = assert(self.online.lichess.link)
+    self:makeQRCode(link.url)
+    local panelH = FOOTER_Y - 2 - LIST_Y
+    if self.qrImage then
+        local w, h = self.qrImage:getSize()
+        self.qrImage:draw(10 + (QR_SIZE - w) // 2, LIST_Y + (panelH - h) // 2)
+    else
+        gfx.setFont(self.smallFont)
+        gfx.drawTextAligned("Making the code...", 10 + QR_SIZE // 2, LIST_Y + panelH // 2 - 8, kTextAlignment.center)
+    end
+    local x, w = 10 + QR_SIZE + 12, 400 - (10 + QR_SIZE + 12) - 10
+    gfx.setFont(self.font)
+    gfx.drawTextInRect("Scan with your phone, or open:", x, LIST_Y + 4, w, 22)
+    gfx.setFont(self.smallFont)
+    gfx.drawTextInRect((link.url:gsub("^https?://", "")), x, LIST_Y + 28, w, 40)
+    gfx.setFont(self.font)
+    gfx.drawTextInRect("then approve on Lichess.", x, LIST_Y + 70, w, 22)
+    gfx.drawTextInRect("Code:", x, LIST_Y + 104, w, 22)
+    gfx.setFont(self.bigFont)
+    gfx.drawText(link.code, x + 52, LIST_Y + 96)
+    gfx.setFont(self.smallFont)
+    gfx.setColor(gfx.kColorBlack)
+    gfx.drawLine(0, FOOTER_Y - 2, 400, FOOTER_Y - 2)
+    gfx.drawTextInRect(plainText(self.busy or self.message or "Waiting for Lichess...   Ⓑ Cancel"), 10, FOOTER_Y + 3, 380, 18, nil, "...")
+end
+
 -- instead of the Lichess list: the code to enter on the phone, or "finding
 -- an opponent"
 function LobbyScreen:drawLichessPanel()
     local li = self.online.lichess
     local lines, big, footer
     if li.link then
-        lines = { "On your phone or computer, open:", (li.link.url:gsub("^https?://", "")), "and approve on Lichess. Your code:" }
-        big = li.link.code
-        footer = "Waiting for Lichess...   Ⓑ Cancel"
+        self:drawLinkPanel()
+        return
     else
         lines = { "Finding an opponent on Lichess", self.seekLabel or "", "" }
         big = string.rep(".", playdate.getCurrentTimeMilliseconds() // 500 % 4)
@@ -634,7 +683,7 @@ function LobbyScreen:drawLichessPanel()
     gfx.setFont(self.smallFont)
     gfx.setColor(gfx.kColorBlack)
     gfx.drawLine(0, FOOTER_Y - 2, 400, FOOTER_Y - 2)
-    gfx.drawTextInRect(self.busy or self.message or footer, 10, FOOTER_Y + 3, 380, 18, nil, "...")
+    gfx.drawTextInRect(plainText(self.busy or self.message or footer), 10, FOOTER_Y + 3, 380, 18, nil, "...")
 end
 
 function LobbyScreen:draw()
@@ -654,13 +703,13 @@ function LobbyScreen:draw()
         end
         if name then
             gfx.setFont(self.font)
-            gfx.drawTextAligned(name, 390, 6, kTextAlignment.right)
+            gfx.drawTextAligned(plainText(name), 390, 6, kTextAlignment.right)
         end
         gfx.setImageDrawMode(gfx.kDrawModeCopy)
 
         -- tabs
         local inbox = #self.online.inbox
-        local tabs = { "My Games" .. (inbox > 0 and (" (" .. inbox .. ")") or ""), "Open Games", "Lichess" }
+        local tabs = { "My Games" .. (inbox > 0 and (" (" .. inbox .. ")") or ""), "Open", "Lichess" }
         gfx.setFont(self.titleFont)
         local tabW = 400 // #tabs
         for i, label in ipairs(tabs) do
@@ -698,16 +747,21 @@ function LobbyScreen:draw()
                 gfx.setImageDrawMode(gfx.kDrawModeCopy)
             end
             local font = (row.kind == "new" or row.kind == "code" or row.kind == "register") and self.titleFont or self.font
-            gfx.setFont(font)
             if row.yourTurn then
                 gfx.setColor(selected and gfx.kColorWhite or gfx.kColorBlack)
-                gfx.fillCircleAtPoint(16, y + ROW_H / 2 - 1, 4)
+                gfx.fillCircleAtPoint(16, y + (ROW_H - 2) // 2, 4)
             end
-            gfx.drawText(row.text, 26, y + 5)
+            -- centred in the row's highlight (ROW_H - 2 tall); a long name
+            -- stops short of the detail
+            local right = 384
             if row.detail then
                 gfx.setFont(self.smallFont)
-                gfx.drawTextAligned(row.detail, 384, y + 6, kTextAlignment.right)
+                local detail = plainText(row.detail)
+                gfx.drawTextAligned(detail, right, y + (ROW_H - 2 - self.smallFont:getHeight()) // 2 + 1, kTextAlignment.right)
+                right = right - self.smallFont:getTextWidth(detail) - 12
             end
+            gfx.setFont(font)
+            gfx.drawTextInRect(plainText(row.text), 26, y + (ROW_H - 2 - font:getHeight()) // 2, right - 26, font:getHeight(), nil, "...")
         end
         gfx.setImageDrawMode(gfx.kDrawModeCopy)
 
@@ -725,6 +779,6 @@ function LobbyScreen:draw()
         gfx.setColor(gfx.kColorBlack)
         gfx.drawLine(0, FOOTER_Y - 2, 400, FOOTER_Y - 2)
         local footer = self.busy or self.message or "Ⓐ Select   Ⓑ Back   Left/Right: lists"
-        gfx.drawTextInRect(footer, 10, FOOTER_Y + 3, 380, 18, nil, "...")
+        gfx.drawTextInRect(plainText(footer), 10, FOOTER_Y + 3, 380, 18, nil, "...")
     gfx.popContext()
 end

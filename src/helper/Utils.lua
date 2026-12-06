@@ -54,6 +54,14 @@ function deepcompare(t1,t2,ignore_mt)
     return true
 end
 
+-- Text to draw as it is: Playdate text treats * and _ as bold and italic
+-- markers, so names like "magnus_fan" need them doubled.
+---@param text string
+---@return string
+function plainText(text)
+    return (text:gsub("_", "__"):gsub("%*", "**"))
+end
+
 ---@param msg any
 ---@param debug boolean
 function printDebug(msg, debug)
