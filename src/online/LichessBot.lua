@@ -93,8 +93,11 @@ end
 
 local SPEED_ORDER <const> = { blitz = 1, rapid = 2, classical = 3 }
 -- how far from its own rating a bot it challenges may be
-local RATING_WINDOWS <const> = { 150, 300, 500 }
-local CHALLENGE_HOLD_MS <const> = 50 * 1000
+local RATING_WINDOWS <const> = { 150, 300, 500, 800 }
+-- how long the server waits for a bot to accept (most answer in seconds;
+-- the Playdate's connection didn't last the server's usual 40 s)
+local CHALLENGE_HOLD_SECONDS <const> = 15
+local CHALLENGE_TIMEOUT_MS <const> = 30 * 1000
 
 ---@param options BotOptions
 ---@return LichessBot
@@ -270,10 +273,17 @@ function LichessBot:findOpponent()
         self.asked[pick.username] = now + ASK_AGAIN_MS
         self.status = ("Challenging %s (%d)"):format(pick.username, pick.rating)
         self.api:lichessChallenge({ username = pick.username, minutes = self.minutes, increment = self.increment,
-            color = "random", rated = true }, CHALLENGE_HOLD_MS, function(answer, err2)
+            color = "random", rated = true, holdSeconds = CHALLENGE_HOLD_SECONDS }, CHALLENGE_TIMEOUT_MS, function(answer, err2)
             self.busy.list = false
             self.lastPoll.list = nil
             if err2 then
+                -- Lichess refused the challenge itself (e.g. that bot has
+                -- played its 100 bot games today): not again until tomorrow
+                if err2.kind == "rejected" then
+                    self.asked[pick.username] = self.clock() + ASK_AGAIN_REFUSED_MS
+                    local key = err2.code or "rejected"
+                    self.declines[key] = (self.declines[key] or 0) + 1
+                end
                 self:failed(err2, "Challenging " .. pick.username)
             elseif answer.status == "declined" then
                 local reason = answer.reason or "no reason"

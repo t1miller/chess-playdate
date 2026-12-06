@@ -102,6 +102,7 @@ do -- with nothing going on it challenges a bot near its rating
     eq(params.minutes, 10, "minutes")
     eq(params.increment, 5, "increment")
     eq(params.rated, true, "rated")
+    eq(params.holdSeconds, 15, "a short hold")
     -- doesn't ask again straight away
     env.now = 6000
     env.bot:update()
@@ -140,6 +141,21 @@ do -- a bot that won't play this clock isn't asked again that day; declines are 
     env.api:answer("games", { games = {}, challenges = {} })
     env.api:answer("bots", { me = { rating = 1700 }, bots = { { username = "Picky", rating = 1700 } } })
     eq(#env.api.pending, 0, "not asked again after two hours")
+end
+
+do -- a bot Lichess won't let us challenge today isn't asked again that day
+    local env = setup()
+    env.bot:update()
+    env.api:answer("games", { games = {}, challenges = {} })
+    env.api:answer("bots", { me = { rating = 1700 }, bots = { { username = "Busy", rating = 1700 } } })
+    env.api:answer("challenge", nil, { kind = "rejected", code = "lichess_rejected",
+        message = "Busy played 100 games against other bots today" })
+    eq(env.bot.declines.lichess_rejected, 1, "counted")
+    env.now = 2 * 60 * 60 * 1000
+    env.bot:update()
+    env.api:answer("games", { games = {}, challenges = {} })
+    env.api:answer("bots", { me = { rating = 1700 }, bots = { { username = "Busy", rating = 1700 } } })
+    eq(#env.api.pending, 0, "not asked again")
 end
 
 do -- a blitz bot accepts blitz challenges and slower; a rapid one declines blitz
