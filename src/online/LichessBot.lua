@@ -5,7 +5,10 @@
 -- opponent plays: a book move when the opening book has one, else
 -- Ethereal limited like the level (depth, positions, and the time cap),
 -- never thinking less because of its clock. Between games it accepts a
--- challenge, or challenges a bot online rated near its own rating.
+-- challenge at its own speed or slower, or challenges a bot online rated
+-- near its own rating in that speed's pool (blitz or rapid: Lichess rates
+-- them apart). Declines are counted by Lichess's reason ("timeControl",
+-- "noBot", ...) so the screen can show why bots say no.
 --
 -- Every move is logged (`log`, one line each) so a Mac can replay the
 -- engine's searches and check it picks the same moves
@@ -53,10 +56,12 @@
 ---@field game {id: string, view: table, moves: string[]}? the game being played
 ---@field thinking {id: string, ply: integer, moves: string[]}? a search in progress
 ---@field sending boolean a move is on its way
----@field asked table<string, integer> bots challenged, and when
+---@field asked table<string, integer> bots challenged: when they may be asked again
 ---@field nextChallengeAt integer
 ---@field backoffUntil integer Lichess asked us to slow down
----@field rating integer? our rapid rating on Lichess
+---@field rating integer? our rating on Lichess, in `speed`'s pool
+---@field speed "blitz"|"rapid"|"classical" the speed of the clock it offers
+---@field declines table<string, integer> challenges declined, by reason
 ---@field played integer games finished
 ---@field score {win: integer, draw: integer, loss: integer}
 ---@field status string what it's doing, for the screen
@@ -68,6 +73,24 @@ local GAME_POLL_MS <const> = 1500
 -- between challenges it sends, and before asking the same bot again
 local CHALLENGE_EVERY_MS <const> = 30 * 1000
 local ASK_AGAIN_MS <const> = 60 * 60 * 1000
+-- a bot that declined for a reason that won't change (it doesn't play
+-- bots, or this clock) isn't asked again for a day
+local ASK_AGAIN_REFUSED_MS <const> = 24 * 60 * 60 * 1000
+local LASTING_REASONS <const> = { noBot = true, timeControl = true, tooFast = true, tooSlow = true,
+    rated = true, casual = true, standard = true, variant = true, onlyBot = true }
+
+-- Lichess's speed for a clock (estimated game length: minutes * 60 + 40 * increment)
+---@param minutes integer
+---@param increment integer
+---@return "blitz"|"rapid"|"classical"
+function LichessBot.speedOf(minutes, increment)
+    local seconds = minutes * 60 + 40 * increment
+    if seconds < 480 then return "blitz" end
+    if seconds < 1500 then return "rapid" end
+    return "classical"
+end
+
+local SPEED_ORDER <const> = { blitz = 1, rapid = 2, classical = 3 }
 -- how far from its own rating a bot it challenges may be
 local RATING_WINDOWS <const> = { 150, 300, 500 }
 local CHALLENGE_HOLD_MS <const> = 50 * 1000
@@ -91,10 +114,12 @@ function LichessBot.new(options)
     self.game = nil          -- {id, view, moves} the game being played
     self.thinking = nil      -- {id, ply, moves} a search in progress
     self.sending = false
-    self.asked = {}          -- bot username -> when it was last challenged
+    self.asked = {}          -- bot username -> when it may be asked again
+    self.speed = LichessBot.speedOf(options.minutes, options.increment)
+    self.declines = {}
     self.nextChallengeAt = 0
     self.backoffUntil = 0
-    self.rating = nil        -- our own rapid rating, from /lichess/bots
+    self.rating = nil        -- our own rating at self.speed, from /lichess/bots
     self.played = 0
     self.score = { win = 0, draw = 0, loss = 0 }
     self.status = "Starting"
@@ -187,11 +212,12 @@ function LichessBot:refreshList()
     end)
 end
 
--- rapid and classical games from the starting position; anything else,
--- or anything while it's stopping, is declined
+-- games at its own speed or slower; anything faster, or anything while
+-- it's stopping, is declined
 ---@param c LichessChallenge
 function LichessBot:answerChallenge(c)
-    local ok = self.running and (c.speed == "rapid" or c.speed == "classical")
+    local order = SPEED_ORDER[c.speed]
+    local ok = self.running and order ~= nil and order >= SPEED_ORDER[self.speed]
     self.busy.list = true
     self.api:lichessChallengeAction(c.id, ok and "accept" or "decline", function(_, err)
         self.busy.list = false
@@ -206,7 +232,7 @@ function LichessBot:findOpponent()
     self.busy.list = true
     self.nextChallengeAt = self.clock() + CHALLENGE_EVERY_MS
     self.status = "Looking for a bot to play"
-    self.api:lichessBots(function(result, err)
+    self.api:lichessBots(self.speed, function(result, err)
         if not result then
             self.busy.list = false
             self:failed(err, "Listing bots")
@@ -222,9 +248,9 @@ function LichessBot:findOpponent()
         for _, window in ipairs(RATING_WINDOWS) do
             local near = {}
             for _, b in ipairs(result.bots or {}) do
-                local asked = self.asked[b.username]
+                local askAt = self.asked[b.username]
                 if b.rating and math.abs(b.rating - target) <= window
-                    and (asked == nil or now - asked >= ASK_AGAIN_MS) then
+                    and (askAt == nil or now >= askAt) then
                     near[#near + 1] = b
                 end
             end
@@ -238,7 +264,7 @@ function LichessBot:findOpponent()
             self.status = "No bots near " .. target .. " online"
             return
         end
-        self.asked[pick.username] = now
+        self.asked[pick.username] = now + ASK_AGAIN_MS
         self.status = ("Challenging %s (%d)"):format(pick.username, pick.rating)
         self.api:lichessChallenge({ username = pick.username, minutes = self.minutes, increment = self.increment,
             color = "random", rated = true }, CHALLENGE_HOLD_MS, function(answer, err2)
@@ -246,7 +272,16 @@ function LichessBot:findOpponent()
             self.lastPoll.list = nil
             if err2 then
                 self:failed(err2, "Challenging " .. pick.username)
+            elseif answer.status == "declined" then
+                local reason = answer.reason or "no reason"
+                self.declines[reason] = (self.declines[reason] or 0) + 1
+                if LASTING_REASONS[reason] then
+                    self.asked[pick.username] = self.clock() + ASK_AGAIN_REFUSED_MS
+                end
+                self.status = pick.username .. " declined: " .. reason
             elseif answer.status ~= "accepted" then
+                -- not_accepted: no answer in time
+                self.declines[answer.status] = (self.declines[answer.status] or 0) + 1
                 self.status = pick.username .. ": " .. tostring(answer.status)
             end
         end)

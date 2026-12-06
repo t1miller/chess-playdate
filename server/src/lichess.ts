@@ -18,7 +18,7 @@
 //   POST   /lichess/seek                    {days} | {minutes, increment}, {rated} -> SeekResult
 //   POST   /lichess/challenge               {username, days | minutes+increment, color, rated} -> ChallengeResult
 //   POST   /lichess/challenges/:id/accept|decline|cancel -> {ok, gameId?}
-//   GET    /lichess/bots                    -> {me: {rating, provisional}, bots: [{username, rating}]}  BOT accounts only
+//   GET    /lichess/bots?perf=blitz         -> {me: {rating, provisional}, bots: [{username, rating}]}  BOT accounts only
 //
 // A BOT account (linked with {bot: true}, which asks for the bot:play
 // scope) plays through Lichess's Bot API instead: the same game, move,
@@ -765,8 +765,19 @@ async function challenge(request: Request, env: LichessEnv, link: Link): Promise
     return false;
   }, abort);
   if (done === "accepted" && id) return json({ status: "accepted", gameId: ID_PREFIX + id });
+  if (done === "declined" && id) return json({ status: "declined", reason: await declineReason(env, link, id) });
   if (done) return json({ status: done });
   return json({ status: why === "timeout" ? "not_accepted" : "ended" });
+}
+
+// why a challenge was declined ("timeControl", "noBot", ...), or null
+async function declineReason(env: LichessEnv, link: Link, id: string): Promise<string | null> {
+  try {
+    const c = await callJson<{ declineReasonKey?: string; declineReason?: string }>(env, link, "GET", `/api/challenge/${id}/show`);
+    return c.declineReasonKey ?? c.declineReason ?? null;
+  } catch {
+    return null;
+  }
 }
 
 async function challengeAction(env: LichessEnv, link: Link, id: string, action: string): Promise<Response> {
@@ -778,10 +789,13 @@ async function challengeAction(env: LichessEnv, link: Link, id: string, action: 
   return json({ ok: true, gameId: action === "accept" ? ID_PREFIX + id : null });
 }
 
-// The bots online now, with their rapid ratings (for a BOT account to
-// challenge), and this account's own rapid rating.
-async function listBots(env: LichessEnv, link: Link): Promise<Response> {
+// The bots online now, with their ratings in one pool (?perf=blitz|rapid|
+// classical, default rapid), for a BOT account to challenge; and this
+// account's own rating there.
+async function listBots(url: URL, env: LichessEnv, link: Link): Promise<Response> {
   if (!link.bot) throw new HttpError(400, "not_a_bot", "only BOT accounts can list bots to play");
+  const perfParam = url.searchParams.get("perf") ?? "rapid";
+  const perf = ["bullet", "blitz", "rapid", "classical"].includes(perfParam) ? perfParam : "rapid";
   const account = await callJson<{ perfs?: Record<string, { rating?: number; prov?: boolean }> }>(env, link, "GET", "/api/account");
   const abort = new AbortController();
   const res = await call(env, link, "GET", "/api/bot/online?nb=100", undefined,
@@ -789,11 +803,11 @@ async function listBots(env: LichessEnv, link: Link): Promise<Response> {
   const bots: { username: string; rating: number | null }[] = [];
   await readLines(res, 10_000, (line) => {
     const u = line as { id?: string; username?: string; perfs?: Record<string, { rating?: number }> };
-    if (u.username && u.id !== link.lichessId) bots.push({ username: u.username, rating: u.perfs?.rapid?.rating ?? null });
+    if (u.username && u.id !== link.lichessId) bots.push({ username: u.username, rating: u.perfs?.[perf]?.rating ?? null });
     return false;
   }, abort);
-  const rapid = account.perfs?.rapid;
-  return json({ me: { rating: rapid?.rating ?? null, provisional: rapid?.prov === true }, bots });
+  const mine = account.perfs?.[perf];
+  return json({ me: { rating: mine?.rating ?? null, provisional: mine?.prov === true }, bots });
 }
 
 // ---------- routing
@@ -823,6 +837,6 @@ export async function handleLichess(request: Request, url: URL, env: LichessEnv,
   if (a === "seek" && parts.length === 2 && method === "POST") return seek(request, env, link);
   if (a === "challenge" && parts.length === 2 && method === "POST") return challenge(request, env, link);
   if (a === "challenges" && parts.length === 4 && method === "POST") return challengeAction(env, link, b, c);
-  if (a === "bots" && parts.length === 2 && method === "GET") return listBots(env, link);
+  if (a === "bots" && parts.length === 2 && method === "GET") return listBots(url, env, link);
   throw new HttpError(404, "not_found", "no such endpoint");
 }

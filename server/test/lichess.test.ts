@@ -119,6 +119,8 @@ class FakeLichess {
       }
       return streamOf(["\n"], true, req.signal);
     }
+    m = path.match(/^\/api\/challenge\/(\w+)\/show$/);
+    if (m) return Response.json({ id: m[1], status: "declined", declineReasonKey: "timeControl" });
     m = path.match(/^\/api\/challenge\/(\w+)\/(accept|decline|cancel)$/);
     if (m) {
       this.actions.push(`challenge ${m[2]} ${m[1]}`);
@@ -431,7 +433,7 @@ describe("finding games", () => {
     expect(live.body).toEqual({ status: "accepted", gameId: "li_Chal0001" });
     lichess.challengeAnswer = "declined";
     expect((await call("POST", "/lichess/challenge", t, { username: "friend", minutes: 10, increment: 0 })).body)
-      .toEqual({ status: "declined" });
+      .toEqual({ status: "declined", reason: "timeControl" });
     lichess.challengeAnswer = null;
     expect((await call("POST", "/lichess/challenge", t, { username: "friend", minutes: 10, increment: 0 })).body)
       .toEqual({ status: "not_accepted" });
@@ -485,8 +487,9 @@ describe("BOT accounts", () => {
   it("lists bots to challenge, and can't seek or answer draws", async () => {
     lichess.botsOnline = [
       { id: "pdbot", username: "pdbot", perfs: { rapid: { rating: 1700 } } },
-      { id: "otherbot", username: "OtherBot", perfs: { rapid: { rating: 1800 } } },
+      { id: "otherbot", username: "OtherBot", perfs: { rapid: { rating: 1800 }, blitz: { rating: 1650 } } },
     ];
+    expect((await call("GET", "/lichess/bots?perf=blitz", t)).body.bots).toEqual([{ username: "OtherBot", rating: 1650 }]);
     const bots = await call("GET", "/lichess/bots", t);
     expect(bots.body).toEqual({ me: { rating: 1750, provisional: false }, bots: [{ username: "OtherBot", rating: 1800 }] });
     expect((await call("POST", "/lichess/seek", t, { minutes: 10, increment: 5 })).body.error).toBe("bot_cant_seek");

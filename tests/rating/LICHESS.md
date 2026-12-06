@@ -42,16 +42,21 @@ npm run deploy
    bot. The link asks for the `bot:play` scope; an account that isn't a
    BOT yet is refused.
 2. **Play other bots** opens the bot screen. Up/down pick the level,
-   left/right the clock (rapid 10+5, 15+10 or 30+20), A starts.
-3. It accepts rapid and classical challenges, and otherwise challenges a
-   bot online rated near its own rating, one game at a time. Keep the
-   Playdate plugged in and on Wi-Fi: it won't lock while the bot runs.
+   left/right the clock (blitz 3+2 or 5+3, rapid 10+5 or 15+10), A starts.
+   Most bots only play bullet and blitz, so blitz finds far more games.
+   Level 6 needs 6-12 s a move on the device: give it 5+3 or slower.
+3. It accepts challenges at its clock's speed or slower, and otherwise
+   challenges a bot online rated near its own rating in that speed's pool
+   (Lichess rates blitz and rapid apart; while its rating is provisional it
+   aims at the level's measured rating), one game at a time. The screen
+   counts declines by Lichess's reason (`timeControl`, `noBot`, ...). Keep
+   the Playdate plugged in and on Wi-Fi: it won't lock while the bot runs.
 4. A stops it after the current game; B then goes back to the lobby.
 
 Two accounts can't run on one Playdate at once. To rate a second level,
 unlink, link the other account, and run again.
 
-A Lichess rating settles after roughly 20-30 games (its deviation drops
+Read the rating in the pool it played (blitz or rapid). A Lichess rating settles after roughly 20-30 games (its deviation drops
 below 110 and the `?` goes); the rating's history is on the account's
 profile.
 
