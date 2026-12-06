@@ -22,8 +22,9 @@ local BOT_Z <const> = 950
 local THINK_SLICE_MS <const> = 60
 local START_FEN <const> = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
 local LOG_FILE <const> = "botlog.txt"
--- clocks it offers other bots (rapid: Lichess rates bots in that pool too)
-local CLOCKS <const> = { { 10, 5 }, { 15, 10 }, { 30, 20 } }
+-- clocks it offers other bots. Most bots only play bullet and blitz;
+-- level 6 (6-12 s a move on the device) needs 5+3 or slower
+local CLOCKS <const> = { { 3, 2 }, { 5, 3 }, { 10, 5 }, { 15, 10 } }
 
 ---@class BotScreen
 ---@field online OnlineGames
@@ -187,12 +188,20 @@ function BotScreen:draw()
         gfx.setFont(self.titleFont)
         gfx.drawText(("%s: %s"):format(Levels.name(level), level.search), 10, 40)
         gfx.setFont(self.font)
-        gfx.drawText(("Offers rapid %d+%d, rated"):format(clock[1], clock[2]), 10, 64)
+        local speed = LichessBot.speedOf(clock[1], clock[2])
+        gfx.drawText(("Offers %s %d+%d, rated"):format(speed, clock[1], clock[2]), 10, 64)
         if bot then
             local s = bot.score
-            gfx.drawText(("Played %d: %d won, %d drawn, %d lost"):format(bot.played, s.win, s.draw, s.loss), 10, 96)
-            gfx.drawText("Lichess rating: " .. (bot.rating and tostring(bot.rating) or "?"), 10, 120)
-            gfx.drawTextInRect(plainText(bot.status), 10, 150, 380, 44, nil, "...")
+            gfx.drawText(("Played %d: %d won, %d drawn, %d lost"):format(bot.played, s.win, s.draw, s.loss), 10, 92)
+            gfx.drawText(("Lichess %s rating: %s"):format(speed, bot.rating and tostring(bot.rating) or "?"), 10, 114)
+            local reasons = {}
+            for reason, n in pairs(bot.declines) do reasons[#reasons + 1] = reason .. " " .. n end
+            table.sort(reasons)
+            gfx.setFont(self.smallFont)
+            gfx.drawTextInRect(plainText("Declined: " .. (#reasons > 0 and table.concat(reasons, ", ") or "none")),
+                10, 138, 380, 18, nil, "...")
+            gfx.setFont(self.font)
+            gfx.drawTextInRect(plainText(bot.status), 10, 162, 380, 44, nil, "...")
         else
             gfx.drawTextInRect("Plays other bots, one game at a time. Keep the Playdate plugged in; it won't lock while this runs.",
                 10, 96, 380, 66)

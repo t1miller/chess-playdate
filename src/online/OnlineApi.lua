@@ -242,8 +242,10 @@ function OnlineApi:lichessChallengeAction(id, action, callback)
     self:call("POST", "/lichess/challenges/" .. id .. "/" .. action, nil, callback)
 end
 
--- BOT accounts only: the bots online to challenge, and our own rating
----@param callback OnlineCallback {me = {rating}, bots = {{username, rating}}}
-function OnlineApi:lichessBots(callback)
-    self:call("GET", "/lichess/bots", nil, callback)
+-- BOT accounts only: the bots online to challenge, and our own rating, in
+-- one rating pool
+---@param perf "blitz"|"rapid"|"classical"
+---@param callback OnlineCallback {me = {rating, provisional}, bots = {{username, rating}}}
+function OnlineApi:lichessBots(perf, callback)
+    self:call("GET", "/lichess/bots?perf=" .. perf, nil, callback)
 end

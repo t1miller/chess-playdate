@@ -1416,7 +1416,7 @@ SimTest.add("app: Lichess bot: plays a game with the real engine and logs every 
     -- level 4 (the default), started: a game is waiting, and it's our move
     vm.botScreen:toggle()
     local function game(fields)
-        local v = onlineGame({ id = "li_BotGame1", source = "lichess", speed = "rapid", opponent = "OtherBot",
+        local v = onlineGame({ id = "li_BotGame1", source = "lichess", speed = "blitz", opponent = "OtherBot",
             opponentRating = 1700, myColor = "white" }, fields)
         v.since = 0
         return v
@@ -1436,7 +1436,7 @@ SimTest.add("app: Lichess bot: plays a game with the real engine and logs every 
 
     -- the log: the game, the engine's move with how it searched, the result
     local f = assert(playdate.file.open("botlog.txt"), "the log")
-    local text = f:read(4096)
+    local text = tostring(f:read(4096))
     f:close()
     SimTest.expect(text:find("G li_BotGame1 4 64 1500 5000 white OtherBot 1700", 1, true) ~= nil, "game line")
     local line = text:match("M li_BotGame1 4 (%S+ %d+ %d+ %d+) a2a3 h7h6 b2b3 g7g6")

@@ -26,7 +26,7 @@ local function fakeApi()
         api.pending[#api.pending + 1] = { name = name, args = args, callback = callback }
     end
     function api:lichessGames(cb) record("games", {}, cb) end
-    function api:lichessBots(cb) record("bots", {}, cb) end
+    function api:lichessBots(perf, cb) record("bots", { perf = perf }, cb) end
     function api:lichessChallenge(params, _, cb) record("challenge", params, cb) end
     function api:lichessChallengeAction(id, action, cb) record("challenge " .. action, { id = id }, cb) end
     function api:getGame(id, since, cb) record("game", { id = id, since = since }, cb) end
@@ -47,6 +47,7 @@ end
 
 local function setup(options)
     options = options or {}
+    local minutes, increment = options.minutes or 10, options.increment or 5
     local env = { now = 0, lines = {}, searches = 0, newGames = 0, thinkFrames = 0 }
     env.api = fakeApi()
     env.engine = {
@@ -71,7 +72,7 @@ local function setup(options)
         log = function(line) env.lines[#env.lines + 1] = line end,
         level = { key = "level 4", depth = 64, nodes = 1500, seconds = 5, rating = 1675, margin = 70,
             title = "Club player", search = "searches 1,500 positions a move" },
-        minutes = 10, increment = 5,
+        minutes = minutes, increment = increment,
         random = function() return 1 end,
     })
     env.bot:start()
@@ -96,7 +97,7 @@ do -- with nothing going on it challenges a bot near its rating
         { username = "FarAway", rating = 2600 },
         { username = "Close", rating = 1760 },
     } })
-    local params = env.api:answer("challenge", { status = "declined" })
+    local params = env.api:answer("challenge", { status = "declined", reason = "later" })
     eq(params.username, "Close", "challenges the bot near its rating")
     eq(params.minutes, 10, "minutes")
     eq(params.increment, 5, "increment")
@@ -122,6 +123,31 @@ do -- while its own rating is provisional it aims at the level's rating
         { username = "Club", rating = 1690 },
     } })
     eq(env.api:answer("challenge", { status = "declined" }).username, "Club", "near the level's rating")
+end
+
+do -- a bot that won't play this clock isn't asked again that day; declines are counted by reason
+    local env = setup({ minutes = 3, increment = 2 })
+    eq(env.bot.speed, "blitz", "3+2 is blitz")
+    env.bot:update()
+    env.api:answer("games", { games = {}, challenges = {} })
+    eq(env.api:answer("bots", { me = { rating = 1700 }, bots = { { username = "Picky", rating = 1700 } } }).perf,
+        "blitz", "blitz ratings")
+    env.api:answer("challenge", { status = "declined", reason = "timeControl" })
+    eq(env.bot.declines.timeControl, 1, "counted")
+    eq(env.bot.status, "Picky declined: timeControl", "says why")
+    env.now = 2 * 60 * 60 * 1000
+    env.bot:update()
+    env.api:answer("games", { games = {}, challenges = {} })
+    env.api:answer("bots", { me = { rating = 1700 }, bots = { { username = "Picky", rating = 1700 } } })
+    eq(#env.api.pending, 0, "not asked again after two hours")
+end
+
+do -- a blitz bot accepts blitz challenges and slower; a rapid one declines blitz
+    local env = setup({ minutes = 3, increment = 2 })
+    env.bot:update()
+    env.api:answer("games", { games = {}, challenges = {
+        { id = "c0", direction = "in", opponent = "Quick", speed = "blitz" } } })
+    eq(env.api:answer("challenge accept", { ok = true }).id, "c0", "blitz bot accepts blitz")
 end
 
 do -- accepts rapid challenges, declines blitz
