@@ -209,6 +209,21 @@ do -- a stale move: plays on from the game the server sent
     eq(env.bot.score.loss, 1, "the game ended first")
 end
 
+do -- failures are logged, and it tries again
+    local env = setup()
+    env.bot:update()
+    env.api:answer("games", { games = { view() }, challenges = {} })
+    env.bot:update()
+    env.api:answer("game", nil, { kind = "rejected", code = "lichess_rate_limited", message = "slow down", retryAfter = 60 })
+    eq(env.lines[2], "E li_AbCd1234 Reading the game: rejected lichess_rate_limited slow down", "logged")
+    env.now = 30000
+    env.bot:update()
+    eq(#env.api.pending, 0, "waits while Lichess asks")
+    env.now = 61000
+    env.bot:update()
+    eq(env.api.sent[#env.api.sent], "game", "then asks again")
+end
+
 do -- stopping finishes the game first, then plays no more
     local env = setup()
     env.bot:update()
