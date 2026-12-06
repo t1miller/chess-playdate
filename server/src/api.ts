@@ -16,10 +16,13 @@
 //   DELETE /games/:id                               -> {ok: true}  the same
 //
 // Everything but POST /players needs "Authorization: Bearer <token>".
+// Lichess play (/lichess/..., and the /l/:code linking page) is in lichess.ts.
 
+import { CODE_LETTERS, HttpError, ID_LETTERS, json, randomString, readBody, sha256Hex } from "./http";
+import { handleLichess, handlePublicLichess, type LichessEnv } from "./lichess";
 import { checkMove, colorToMove, otherColor, plyOf, positionAfter, splitMoves, type Color, type Result } from "./rules";
 
-export interface Env {
+export interface Env extends LichessEnv {
   DB: D1Database;
   CODES_ONLY?: string;
 }
@@ -37,9 +40,6 @@ export const LIMITS = {
   requestsPerMinute: 120,
 };
 
-// no I or O, so codes can't be misread as 1 or 0
-const CODE_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ";
-const ID_LETTERS = "abcdefghijklmnopqrstuvwxyz234567";
 const NAME = /^[A-Za-z0-9_]{3,12}$/;
 
 interface Player {
@@ -82,50 +82,6 @@ export interface GameView {
   reason: string | null;
   drawOffer: "me" | "opponent" | null;
   updatedAt: number;
-}
-
-class HttpError extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: string,
-    message: string,
-    readonly extra: Record<string, unknown> = {},
-  ) {
-    super(message);
-  }
-}
-
-// ---------- helpers
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "content-type": "application/json" },
-  });
-}
-
-function randomString(letters: string, length: number): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(length));
-  let s = "";
-  for (const b of bytes) s += letters[b % letters.length];
-  return s;
-}
-
-async function sha256Hex(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-async function readBody(request: Request): Promise<Record<string, unknown>> {
-  try {
-    const body = await request.json();
-    if (body && typeof body === "object" && !Array.isArray(body)) {
-      return body as Record<string, unknown>;
-    }
-  } catch {
-    // fall through
-  }
-  throw new HttpError(400, "bad_request", "expected a JSON object");
 }
 
 // best effort, per Worker instance: stops a runaway client, not an attacker
@@ -444,10 +400,15 @@ export async function handle(request: Request, env: Env, now = Date.now()): Prom
   try {
     if (method === "POST" && url.pathname === "/players") return await createPlayer(request, env, now);
     if (method === "GET" && url.pathname === "/") return json({ ok: true, service: "chess-playdate" });
+    if (method === "GET") {
+      const page = await handlePublicLichess(url, env, parts, now);
+      if (page) return page;
+    }
 
     const player = await authenticate(request, env, now);
     if (parts[0] === "me" && parts.length === 1 && method === "GET") return json(player);
     if (parts[0] === "lobby" && parts.length === 1 && method === "GET") return await lobby(env, player);
+    if (parts[0] === "lichess") return await handleLichess(request, url, env, player, parts, now);
     if (parts[0] === "games") {
       if (parts.length === 1 && method === "GET") return await myGames(env, player, now);
       if (parts.length === 1 && method === "POST") return await createGame(request, env, player, now);

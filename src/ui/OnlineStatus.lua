@@ -12,6 +12,8 @@ local ONLINE_STATUS_Z <const> = 100
 
 ---@class OnlineStatus
 ---@field lines string[]
+---@field compact boolean one line, under the clocks
+---@field top integer where the full-size panel goes
 ---@field boldFont _Font
 ---@field font _Font
 
@@ -24,6 +26,8 @@ class('OnlineStatus').extends(gfx.sprite)
 function OnlineStatus:init(x, y, width, height)
     OnlineStatus.super.init(self)
     self.lines = {}
+    self.compact = false
+    self.top = y
     self.boldFont = gfx.font.new("fonts/Roobert-11-Bold")
     self.font = gfx.font.new("fonts/Roobert-10-Bold")
     self:setCenter(0, 0)
@@ -45,6 +49,9 @@ function OnlineStatus.describe(view, pendingMove)
         return { "Waiting for someone", "to join" }
     end
     local first = "vs " .. opponent
+    if view.opponentRating then
+        first = first .. " (" .. view.opponentRating .. ")"
+    end
     if view.status == "finished" then
         local mine = view.myColor
         local outcome = view.result == "draw" and "Draw" or (view.result == mine and "You won" or "You lost")
@@ -76,6 +83,21 @@ function OnlineStatus:hide()
     self:remove()
 end
 
+-- one line under the clocks (a live Lichess game), or the full panel
+---@param compact boolean
+function OnlineStatus:setCompact(compact)
+    if compact == self.compact then return end
+    self.compact = compact
+    if compact then
+        self:moveTo(self.x, 187)
+        self:setSize(self.width, 24)
+    else
+        self:moveTo(self.x, self.top)
+        self:setSize(self.width, 48)
+    end
+    self:markDirty()
+end
+
 function OnlineStatus:draw()
     gfx.pushContext()
         gfx.setColor(gfx.kColorWhite)
@@ -85,9 +107,18 @@ function OnlineStatus:draw()
         gfx.drawRoundRect(1, 1, self.width - 2, self.height - 2, 6)
         -- the bold font is 22 px tall, the other 20; a line drawn in a
         -- smaller box than its font doesn't show at all
-        gfx.setFont(self.boldFont)
-        gfx.drawTextInRect(self.lines[1] or "", 8, 3, self.width - 16, 22, nil, "...")
-        gfx.setFont(self.font)
-        gfx.drawTextInRect(self.lines[2] or "", 8, 25, self.width - 16, 20, nil, "...")
+        if self.compact then
+            -- the clocks show whose turn it is: the opponent, unless
+            -- there's news (sending, a draw offer, the result)
+            local second = self.lines[2] or ""
+            local text = (second == "Your turn" or second == "Their turn") and (self.lines[1] or "") or second
+            gfx.setFont(self.font)
+            gfx.drawTextInRect(text, 8, 2, self.width - 16, 20, nil, "...")
+        else
+            gfx.setFont(self.boldFont)
+            gfx.drawTextInRect(self.lines[1] or "", 8, 3, self.width - 16, 22, nil, "...")
+            gfx.setFont(self.font)
+            gfx.drawTextInRect(self.lines[2] or "", 8, 25, self.width - 16, 20, nil, "...")
+        end
     gfx.popContext()
 end

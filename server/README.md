@@ -5,6 +5,7 @@ Cloudflare Worker with a D1 (SQLite) database. The game talks to it with
 `playdate.network` (see `src/online/` in the game).
 
 - `src/api.ts`: the HTTP API (endpoints listed at the top of the file)
+- `src/lichess.ts`: playing Lichess through the Worker (see "Lichess" below)
 - `src/rules.ts`: move checking and game endings, with [chess.js]
 - `migrations/`: the database tables
 - `scripts/local-server.ts`: the same API on plain Node with an in-memory database
@@ -25,6 +26,50 @@ replay is still used for a game whose stored position is missing or behind.
 Set `CODES_ONLY = "1"` in `wrangler.toml` to turn the lobby off, so games can only
 be joined by code. Panic's Catalog rules say players should only be able to
 communicate with people they know.
+
+## Lichess
+
+`src/lichess.ts` lets a player link a Lichess account and play real Lichess
+players. The Playdate can't keep a connection open, so it polls the Worker,
+and only the Worker talks to lichess.org.
+
+**Linking (OAuth with PKCE, no registered app needed).** `POST /lichess/link`
+gives a 4-letter code and `https://<worker>/l/<code>`. Opened on a phone, that
+redirects to `lichess.org/oauth` (client id `chess-playdate`, scopes
+`board:play challenge:read challenge:write`, a random `state`, the PKCE
+challenge of a verifier kept in `lichess_link_codes`). Lichess sends the
+browser back to `/lichess/callback`, which trades the code for a token at
+`/api/token`, reads `/api/account` for the username, and stores the token
+AES-GCM encrypted with the `LICHESS_TOKEN_KEY` secret. Tokens last about a
+year (no refresh tokens); a token Lichess rejects unlinks the account.
+
+**Playing.** Lichess game ids are `li_<id>` and use the same `GameView`
+shape as our games (plus `source`, `speed`, `opponentRating`, live `clock`,
+`canAbort`), so the game's online code handles both.
+- A game is read from the first line (`gameFull`) of
+  `/api/board/game/stream/{id}`; then the stream is let go.
+- Moves are checked with `rules.ts` before going to
+  `/api/board/game/{id}/move/{uci}`. Castling written as king-takes-rook
+  (`e1h1`) becomes `e1g1`.
+- Seeks: correspondence seeks wait on Lichess. A real-time seek only lives
+  while its request is open, so the Worker holds it up to 40 s and the
+  Playdate asks again. The new game is found by comparing
+  `/api/account/playing` before and after.
+- Real-time challenges use `keepAliveStream` and are held up to 40 s too
+  (Lichess drops an unanswered one after 20 s otherwise).
+- The Board API pairs rapid (10+ min), classical and correspondence; blitz
+  only in direct challenges. Requests carry a `User-Agent`, go one at a time,
+  and a 429 becomes `retryAfter: 60` for the Playdate to wait.
+
+Setting it up on a deployed Worker:
+
+```sh
+openssl rand -base64 32 | npx wrangler secret put LICHESS_TOKEN_KEY
+npm run db:migrate:remote              # migrations/0003_lichess.sql
+npm run deploy
+```
+
+Changing the key makes every stored link unreadable (players link again).
 
 ## Running it
 

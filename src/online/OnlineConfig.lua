@@ -26,6 +26,15 @@ OnlineConfig = {
 
     -- give up on a request after this long
     requestTimeoutMs = 20000,
+
+    -- Lichess games (server/src/lichess.ts): a live game polls quicker; the
+    -- server holds a seek or challenge open ~40 s per request; after Lichess
+    -- says "slow down", wait this long
+    lichessLiveOpponentPollMs = 1500,
+    lichessLiveYourTurnPollMs = 5000,
+    lichessLinkPollMs = 3000,
+    lichessHoldTimeoutMs = 55000,
+    lichessBackoffMs = 60000,
 }
 
 ---@return OnlineServer
