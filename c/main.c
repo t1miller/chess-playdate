@@ -49,6 +49,28 @@ unsigned int etherealPlatformTimeMs(void) {
     return pd->system->getCurrentTimeMilliseconds();
 }
 
+#if TARGET_PLAYDATE
+// Newer Arm GNU toolchains (12 and up, as CI uses) ship a newlib whose
+// setjmp (c/engine_task.c) refers to the C++ unwinder and whose assert calls
+// abort. The device has neither the unwind tables (the SDK's linker script
+// drops them) nor _exit/_kill/_getpid, so linking those in fails. These
+// stand-ins keep them out; none is called in normal play.
+void abort(void) {
+    if (pd) pd->system->error("abort");
+    for (;;) {}
+}
+
+int __aeabi_unwind_cpp_pr0(int state, void *ucbp, void *context) {
+    (void) state; (void) ucbp; (void) context;
+    return 9; // _URC_FAILURE: there are no exceptions to unwind
+}
+
+int __aeabi_unwind_cpp_pr1(int state, void *ucbp, void *context) {
+    (void) state; (void) ucbp; (void) context;
+    return 9;
+}
+#endif
+
 static int lua_init(lua_State *L) {
     (void) L;
     int megabytes = pd->lua->getArgCount() >= 1 ? pd->lua->getArgInt(1) : 2;
