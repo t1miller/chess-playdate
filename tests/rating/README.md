@@ -6,10 +6,9 @@ ratings, and works out a rating for each setting from the results.
 
 ## The idea
 
-A Mac is far faster than the Playdate, so the engine can't just be given
-the same thinking time on a Mac. Instead it's given the same
-*amount of search*, which is how the game's levels are defined
-(`src/game/Levels.lua`):
+Thinking time on a Mac can't be compared with the Playdate, so the engine
+is given the same *amount of search* instead, which is how the game's
+levels are defined (`src/game/Levels.lua`):
 
 - **Levels 1-3** stop at a fixed depth (1, 3, 5 half-moves).
 - **Levels 4-6** stop after a fixed number of positions (1,500, 4,000,
@@ -62,8 +61,8 @@ interval; 160 games give about ±50-70. The settings also play each other,
 which rates a setting weaker than Stockfish's lowest (1320) through the ones
 above it.
 
-The results of the first run, and what they say, are in the main README
-("How Strong Is the Computer?").
+The current results, the full methodology and what the results show are in
+the main README ("How Strong Is the Computer?").
 
 `rate.py games.pgn` recomputes the table from the games.
 
