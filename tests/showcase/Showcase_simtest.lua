@@ -1,4 +1,4 @@
--- Showcase: a scripted ~3 minute tour of the game for the README's GIF.
+-- Showcase: a scripted 3 minute tour of the game for the README's GIF.
 --
 -- Runs as a SimTest so it can wait for the engine and animations, and
 -- drives the game through the same calls its buttons and menus make (the
@@ -85,7 +85,7 @@ end
 -- name a feature for a moment, then get on with it
 local function feature(title, subtitle, seconds)
     showBanner(title, subtitle)
-    pause(seconds or 2.5)
+    pause(seconds or 3)
     hideBanner()
 end
 
@@ -182,7 +182,7 @@ SimTest.add("showcase", function()
     pause(0.5)
 
     -- playing the computer
-    feature("Chess for the Playdate", "Play the computer: d-pad to move, A to pick up and drop")
+    feature("Chess for the Playdate", "D-pad moves, A picks up and drops")
     playMove("e2", "e4")
     waitForComputerReply()
     playMove("g1", "f3")
@@ -203,7 +203,7 @@ SimTest.add("showcase", function()
     pause(0.6)
 
     -- hints and undo
-    feature("Hints and undo", "B asks the engine for a move; A plays it")
+    feature("Hints and undo", "B asks for a move, A plays it")
     vm:showHint()
     SimTest.waitUntil(function() return vm.boardGrid:getSelected() ~= nil end, 20, "hint")
     pause(1.8)
@@ -213,7 +213,7 @@ SimTest.add("showcase", function()
     pause(2)
 
     -- learning mode
-    feature("Learning mode", "Watch what the computer considers, and why it moved")
+    feature("Learning mode", "What it considers, and why it moved")
     local dialog = vm:showNewGameDialog()
     pick(dialog, "Learning mode")
     pause(1.2)
@@ -225,18 +225,18 @@ SimTest.add("showcase", function()
     vm:setLearningMode(false)
 
     -- how strong
-    feature("How strong is it?", "Each level measured in 2,000+ games against Stockfish")
+    feature("How strong is it?", "Each level rated against Stockfish")
     dialog = vm:showNewGameDialog()
     pick(dialog, "About")
     pause(1.5)
-    for _ = 1, 12 do vm.about:scrollBy(25) pause(0.25) end
+    for _ = 1, 16 do vm.about:scrollBy(25) pause(0.25) end
     pause(1)
     vm.about.inputHandler.BButtonDown()
     pause(0.3)
     assert(vm.lastChoiceDialog):dismiss()
 
     -- timed games
-    feature("Timed games", "Bullet, blitz, rapid and classical clocks")
+    feature("Timed games", "Bullet, blitz, rapid or classical")
     dialog = vm:showNewGameDialog()
     pick(dialog, "vs Computer")
     pick(assert(vm.lastChoiceDialog), "Blitz")
@@ -255,7 +255,7 @@ SimTest.add("showcase", function()
     pause(1)
 
     -- puzzles
-    feature("600 puzzles", "Easy, medium and hard, from the Lichess puzzle database")
+    feature("600 puzzles", "Easy, medium and hard, from Lichess")
     for _, level in ipairs(PUZZLE_LEVELS) do vm.puzzleBook:setNext(level, 1) end
     dialog = vm:showNewGameDialog()
     pick(dialog, "Puzzles")
@@ -283,7 +283,7 @@ SimTest.add("showcase", function()
     pause(2)
 
     -- two players
-    feature("Two players", "Pass the Playdate: the board turns each move")
+    feature("Two players", "Pass the Playdate; the board turns")
     dialog = vm:showNewGameDialog()
     pick(dialog, "Back to Your Game")
     waitForGameReady()
@@ -299,10 +299,14 @@ SimTest.add("showcase", function()
     playMove("g1", "f3")
     pause(1.2)
     playMove("d7", "d6")
+    pause(1.2)
+    playMove("d2", "d4")
+    pause(1.2)
+    playMove("c5", "d4")
     pause(1.5)
 
     -- online
-    feature("Online play", "Correspondence games with friends, or anyone in the lobby")
+    feature("Online play", "Correspondence games with anyone")
     local server = fakeServer()
     vm.online.api.transport = server
     vm.online.identity = { id = "p1", name = "alice", token = "tok" }
@@ -318,9 +322,9 @@ SimTest.add("showcase", function()
         { id = "g2", creator = "carol", yourColor = "white", createdAt = 1 },
         { id = "g4", creator = "eve", yourColor = "black", createdAt = 1 },
     } })
-    pause(2)
+    pause(2.5)
     vm.lobby:switchTab(2)
-    pause(2)
+    pause(2.5)
     vm.lobby:switchTab(1)
     pause(1)
     vm:openOnlineGame("g1")
@@ -333,7 +337,7 @@ SimTest.add("showcase", function()
     pause(2.5)
 
     -- Lichess
-    feature("Play on Lichess", "Link your account with a QR code, then find an opponent")
+    feature("Play on Lichess", "Link with a QR code, find an opponent")
     vm:showLobby()
     server:answer("/games", 200, { games = { onlineGame({ ply = 3, yourTurn = true }) } })
     server:answer("/lobby", 200, { games = {} })
@@ -343,7 +347,7 @@ SimTest.add("showcase", function()
     vm.lobby:activate()
     server:answer("/lichess/link", 200, { code = "WXYZ", url = "https://c.pdchess.workers.dev/l/WXYZ", expiresAt = 1 })
     SimTest.waitUntil(function() return vm.lobby.qrImage ~= nil end, 10, "the QR code")
-    pause(3)
+    pause(4)
     server:answer("/lichess/me", 200, { linked = true, username = "alice" })
     SimTest.waitUntil(function() return vm.online:lichessLinked() == true end, 5, "linked")
     server:answer("/lichess/games", 200, { username = "alice", games = {},
@@ -374,6 +378,6 @@ SimTest.add("showcase", function()
         canAbort = false, clock = { white = 597000, black = 594000, increment = 0 } }))
     pause(3)
 
-    feature("Chess for the Playdate", "github.com/t1miller/chess-playdate", 3.5)
+    feature("Chess for the Playdate", "github.com/t1miller/chess-playdate", 4.5)
     Showcase.recording = false
 end)

@@ -1,5 +1,7 @@
 # Chess For The Playdate
 
+![A three-minute tour of the game](docs/media/showcase.gif)
+
 ## Chess Engine
 - [Ethereal] 12.75 by [Andrew Grant], in C (`c/ethereal`), adapted for the Playdate (single thread, small stack and memory; changes marked `PLAYDATE:`). It searches roughly 1,000-2,000 positions a second on the device while the screen updates, and plays the same moves as the original Ethereal node for node (`tests/run_c_tests.sh`).
 - Chess rules, notation and saving: a Lua port of [numbfish] by Dimitrios Danopoulos, itself built on [Sunfish] by [Thomas Ahle] (`src/engine/numbfish`)
@@ -140,9 +142,19 @@ Menu > new game > Puzzles: 200 each of easy (600-1200), medium (1300-1800) and h
 - `cd server && npm test` tests the online-play server (see `server/README.md`)
 - `tests/rating/run_rating.sh` rates each difficulty level against Stockfish (see `tests/rating/README.md` and "How Strong Is the Computer?" above)
 - `tests/run_sim_tests.sh [output-dir]` builds a test copy of the game, runs `tests/sim` inside the Playdate Simulator, prints a report and saves screenshots. Uses its own bundle ID (override with `SIM_TEST_BUNDLE_ID=<id>` to run two checkouts at once).
+- `tools/make_showcase.sh` plays a scripted tour of the game (`tests/showcase`) in the Simulator and records it as `docs/media/showcase.gif` (needs ffmpeg); the screenshots in `docs/media/screenshots` are from `tests/run_sim_tests.sh`
 
-## Example Game Play
-![chessExample1](https://github.com/t1miller/chess-playdate/assets/10984030/04dc5ea0-ee95-476c-a888-45ff0443e838)
+## Screenshots
+| | | |
+|---|---|---|
+| <img src="docs/media/screenshots/play-computer.png" width="260" alt="Playing the computer"><br>Playing the computer | <img src="docs/media/screenshots/play-black.png" width="260" alt="Playing black: the board turns"><br>Playing black: the board turns | <img src="docs/media/screenshots/difficulty.png" width="260" alt="Six levels, each rated"><br>Six levels, each rated |
+| <img src="docs/media/screenshots/new-game.png" width="260" alt="New game"><br>New game | <img src="docs/media/screenshots/about-ratings.png" width="260" alt="How strong each level is"><br>How strong each level is | <img src="docs/media/screenshots/thinking.png" width="260" alt="The computer thinking"><br>The computer thinking |
+| <img src="docs/media/screenshots/learning-considering.png" width="260" alt="Learning mode: the move it's considering"><br>Learning mode: the move it's considering | <img src="docs/media/screenshots/learning-coach-note.png" width="260" alt="Learning mode: why it moved"><br>Learning mode: why it moved | <img src="docs/media/screenshots/game-types.png" width="260" alt="Game types"><br>Game types |
+| <img src="docs/media/screenshots/timed-game.png" width="260" alt="Blitz against the computer"><br>Blitz against the computer | <img src="docs/media/screenshots/out-of-time.png" width="260" alt="Out of time"><br>Out of time | <img src="docs/media/screenshots/two-players.png" width="260" alt="Two players"><br>Two players |
+| <img src="docs/media/screenshots/puzzle-levels.png" width="260" alt="Puzzle levels"><br>Puzzle levels | <img src="docs/media/screenshots/puzzle.png" width="260" alt="A puzzle"><br>A puzzle | <img src="docs/media/screenshots/puzzle-hint.png" width="260" alt="A hint"><br>A hint |
+| <img src="docs/media/screenshots/puzzle-solved.png" width="260" alt="Solved"><br>Solved | <img src="docs/media/screenshots/you-won.png" width="260" alt="Checkmate"><br>Checkmate | <img src="docs/media/screenshots/online-lobby.png" width="260" alt="Online: your games"><br>Online: your games |
+| <img src="docs/media/screenshots/online-open-games.png" width="260" alt="Online: open games"><br>Online: open games | <img src="docs/media/screenshots/online-game.png" width="260" alt="An online game"><br>An online game | <img src="docs/media/screenshots/lichess-link.png" width="260" alt="Linking Lichess"><br>Linking Lichess |
+| <img src="docs/media/screenshots/lichess-tab.png" width="260" alt="Lichess: games and challenges"><br>Lichess: games and challenges | <img src="docs/media/screenshots/lichess-seeking.png" width="260" alt="Finding a Lichess opponent"><br>Finding a Lichess opponent | <img src="docs/media/screenshots/lichess-game.png" width="260" alt="A Lichess game with its clocks"><br>A Lichess game with its clocks |
 
 
 [Ethereal]: <https://github.com/AndyGrant/Ethereal>
