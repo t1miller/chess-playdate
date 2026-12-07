@@ -1,0 +1,56 @@
+# Publishes a release when a "Release vX.Y.Z" pull request (from
+# cut-release.yml) merges into main: tags the merge vX.Y.Z and creates the
+# GitHub Release with the changelog entry and Chess-vX.Y.Z.pdx.zip.
+# Does nothing if vX.Y.Z is already tagged.
+name: Publish release
+
+on:
+  push:
+    branches: [main]
+    paths: [VERSION]
+  workflow_dispatch:
+
+concurrency: publish-release
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Read VERSION
+        id: version
+        run: |
+          version=$(tr -d '[:space:]' < VERSION)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git rev-parse -q --verify "refs/tags/v$version" > /dev/null; then
+            echo "v$version is already released"
+            echo "released=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.version.outputs.released != 'true'
+        uses: ./.github/actions/setup-playdate
+      - name: Build
+        if: steps.version.outputs.released != 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: tools/build_release.sh "$VERSION"
+      - name: Create the release
+        if: steps.version.outputs.released != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          {
+            awk -v v="## v$VERSION " 'index($0, v) == 1 { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md
+            echo
+            echo "## Install"
+            echo "Download \`Chess-v$VERSION.pdx.zip\` below, upload it at [play.date/account/sideload](https://play.date/account/sideload/), then download it on the Playdate from Settings > Games."
+            echo
+            echo "This is the git version (bundle ID \`com.trent.chess.git\`): it installs next to the Catalog or itch.io version and keeps its own saves. It's built for the Playdate; to play in the Simulator, build from source (\`git checkout v$VERSION && make\`)."
+          } > notes.md
+          gh release create "v$VERSION" "build/release/Chess-v$VERSION.pdx.zip" \
+              --target "$GITHUB_SHA" --title "v$VERSION" --notes-file notes.md

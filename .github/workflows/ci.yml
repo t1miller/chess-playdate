@@ -1,0 +1,52 @@
+# Runs on every pull request; "Tests" and "Build" must pass before a pull
+# request can merge into main. The Cut release workflow also starts it on
+# its release branch (pull requests opened by a workflow don't start it).
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Lua 5.4
+        run: sudo apt-get update -q && sudo apt-get install -y -q lua5.4
+      - name: Lua unit tests
+        run: tests/run_unit_tests.sh
+      - name: C engine tests
+        run: tests/run_c_tests.sh
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - name: Server tests
+        working-directory: server
+        run: npm ci && npm test
+
+  build:
+    name: Build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-playdate
+      - name: Build the release package
+        run: tools/build_release.sh "$(cat VERSION 2>/dev/null || echo 0.0.0)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Chess.pdx
+          path: build/release/*.pdx.zip
+          retention-days: 14

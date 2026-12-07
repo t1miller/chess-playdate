@@ -1,0 +1,57 @@
+# Starts a release: bumps VERSION, adds the CHANGELOG.md entry and opens
+# the "Release vX.Y.Z" pull request. Merging that pull request publishes
+# the release (publish-release.yml). The first release is v1.0.0.
+#
+# Run it from the Actions tab, or: gh workflow run cut-release.yml -f bump=minor
+name: Cut release
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Which part of the version to bump (the first release is always v1.0.0)
+        type: choice
+        options: [patch, minor, major]
+        default: minor
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+jobs:
+  cut:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Bump the version and write the changelog
+        id: cut
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: echo "version=$(tools/cut_release.sh "$BUMP")" >> "$GITHUB_OUTPUT"
+      - name: Open the release pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.cut.outputs.version }}
+        run: |
+          branch="release/v$VERSION"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git add VERSION CHANGELOG.md
+          git commit -q -m "Release v$VERSION"
+          git push -q origin "$branch"
+          {
+            echo "Merging this publishes **v$VERSION** as a GitHub Release with \`Chess-v$VERSION.pdx.zip\` attached."
+            echo
+            echo "Before merging:"
+            echo "- [ ] \`tests/run_sim_tests.sh\` passes in the Simulator"
+            echo "- [ ] the build from this pull request's CI run (Build > Chess.pdx) plays on a Playdate"
+            echo
+            awk -v v="## v$VERSION " 'index($0, v) == 1 { on = 1 } /^## / && index($0, v) != 1 { on = 0 } on' CHANGELOG.md
+          } > pr-body.md
+          gh pr create --base main --head "$branch" --title "Release v$VERSION" --body-file pr-body.md
+          gh workflow run ci.yml --ref "$branch"

@@ -76,6 +76,21 @@ Needs the Playdate SDK and the ARM toolchain (`arm-none-eabi-gcc`) for device bu
 
 The SDK's build rules expect the Lua sources in `Source/`, which is a symlink to `src/`.
 
+## Releases
+Releases of the git version are on the [Releases] page, as tags `vX.Y.Z`. Each has `Chess-vX.Y.Z.pdx.zip` to sideload at [play.date/account/sideload][sideload]; to build one from source, `git checkout vX.Y.Z && make`. These are separate from the Catalog and itch.io versions: they use the bundle ID `com.trent.chess.git`, so they install next to those and keep their own saves. `CHANGELOG.md` lists what each release changed.
+
+How a release is made:
+1. All changes reach `main` through pull requests, which need the **Tests** and **Build** checks to pass (`.github/workflows/ci.yml`).
+2. **Actions > Cut release > Run workflow** (or `gh workflow run cut-release.yml -f bump=minor`), choosing patch, minor or major. It writes the new version to `VERSION`, adds the pull requests merged since the last release to `CHANGELOG.md` (`tools/cut_release.sh`) and opens a "Release vX.Y.Z" pull request. The first release is v1.0.0.
+3. Run the Simulator tests and try the pull request's build (its CI run's **Chess.pdx** artifact) on a Playdate, then merge.
+4. Merging tags the commit `vX.Y.Z` and publishes the GitHub Release with the changelog entry and the `.pdx.zip` (`.github/workflows/publish-release.yml`).
+
+`tools/build_release.sh X.Y.Z` builds the same package locally into `build/release/`: the game for the device, with version `X.Y.Z` and build number `X*10000 + Y*100 + Z`, so each release installs over the one before.
+
+To fix a release when `main` already has unreleased changes, branch `release/X.Y` from the `vX.Y.Z` tag, merge the fix there through a pull request, build and release it by hand (`tools/build_release.sh`, `gh release create`), then bring the fix into `main` as well.
+
+The online-play server isn't released this way: there is one server for every copy of the game, so its changes must keep older releases working.
+
 ## Playing the Computer
 - While thinking, the computer's move cell shows three dots and a progress line.
 - Levels 1-3 and book moves pause 0.5-1.5 s instead of answering instantly.
@@ -143,3 +158,5 @@ Menu > new game > Puzzles: 200 each of easy (600-1200), medium (1300-1800) and h
 [Board API]: <https://lichess.org/api#tag/Board>
 [fastchess]: <https://github.com/Disservin/fastchess>
 [Stockfish]: <https://stockfishchess.org/>
+[Releases]: <https://github.com/t1miller/chess-playdate/releases>
+[sideload]: <https://play.date/account/sideload/>

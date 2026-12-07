@@ -1,0 +1,30 @@
+name: Set up the Playdate SDK
+description: Installs the Playdate SDK for Linux and the ARM compiler, and sets PLAYDATE_SDK_PATH.
+inputs:
+  version:
+    description: Playdate SDK version
+    default: "3.1.2"
+runs:
+  using: composite
+  steps:
+    - name: Cache the SDK
+      id: cache
+      uses: actions/cache@v4
+      with:
+        path: ~/PlaydateSDK
+        key: playdate-sdk-linux-${{ inputs.version }}
+    - name: Download the SDK
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        SDK_VERSION: ${{ inputs.version }}
+      run: |
+        mkdir -p ~/PlaydateSDK
+        curl -fsSL "https://download.panic.com/playdate_sdk/Linux/PlaydateSDK-$SDK_VERSION.tar.gz" |
+            tar -xz -C ~/PlaydateSDK --strip-components=1
+    - name: Install the ARM compiler
+      shell: bash
+      run: |
+        sudo apt-get update -q
+        sudo apt-get install -y -q gcc-arm-none-eabi libnewlib-arm-none-eabi
+        echo "PLAYDATE_SDK_PATH=$HOME/PlaydateSDK" >> "$GITHUB_ENV"
