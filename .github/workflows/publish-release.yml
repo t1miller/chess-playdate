@@ -2,7 +2,7 @@
 # cut-release.yml) merges into main: tags the merge vX.Y.Z and creates the
 # GitHub Release with the changelog entry and Chess-vX.Y.Z.pdx.zip.
 # Runs whenever src/pdxinfo changes on main; does nothing if its version is
-# already tagged.
+# already tagged or has no CHANGELOG.md entry (not a release).
 name: Publish release
 
 on:
