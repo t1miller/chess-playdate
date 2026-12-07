@@ -45,6 +45,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-playdate
+      - name: DEBUG who references abort
+        run: |
+          make -B device_bin ULIBS="-Wl,-y,abort -Wl,-y,raise -Wl,-y,_exit -Wl,-y,__aeabi_unwind_cpp_pr0 -Wl,-y,__aeabi_unwind_cpp_pr1 -Wl,-y,__gnu_Unwind_Find_exidx -Wl,-y,__aeabi_ldiv0 -Wl,-y,__aeabi_idiv0" 2>&1 | grep -v "Wstrict-prototypes\|^ *[0-9]* |\|^ *| \|In file included\|from c/" || true
+          grep -n -A1 "(abort)\|(raise)\|(__aeabi_unwind_cpp_pr\|(__gnu_Unwind\|(_exit)\|(__aeabi_ldiv0)\|(__aeabi_idiv0)" build/pdex.map | head -60 || true
       - name: Build the release package
         run: tools/build_release.sh "$(cat VERSION 2>/dev/null || echo 0.0.0)"
       - uses: actions/upload-artifact@v4
