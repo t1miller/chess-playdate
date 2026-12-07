@@ -1,4 +1,4 @@
-# Starts a release: bumps VERSION, adds the CHANGELOG.md entry and opens
+# Starts a release: bumps the version in src/pdxinfo, adds the CHANGELOG.md entry and opens
 # the "Release vX.Y.Z" pull request. Merging that pull request publishes
 # the release (publish-release.yml). The first release is v1.0.0.
 #
@@ -42,7 +42,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch -c "$branch"
-          git add VERSION CHANGELOG.md
+          git add src/pdxinfo CHANGELOG.md
           git commit -q -m "Release v$VERSION"
           git push -q origin "$branch"
           {

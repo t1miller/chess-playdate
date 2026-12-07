@@ -46,7 +46,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-playdate
       - name: Build the release package
-        run: tools/build_release.sh "$(cat VERSION 2>/dev/null || echo 0.0.0)"
+        run: tools/build_release.sh
       - uses: actions/upload-artifact@v4
         with:
           name: Chess.pdx

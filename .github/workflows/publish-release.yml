@@ -1,13 +1,14 @@
 # Publishes a release when a "Release vX.Y.Z" pull request (from
 # cut-release.yml) merges into main: tags the merge vX.Y.Z and creates the
 # GitHub Release with the changelog entry and Chess-vX.Y.Z.pdx.zip.
-# Does nothing if vX.Y.Z is already tagged.
+# Runs whenever src/pdxinfo changes on main; does nothing if its version is
+# already tagged or has no CHANGELOG.md entry (not a release).
 name: Publish release
 
 on:
   push:
     branches: [main]
-    paths: [VERSION]
+    paths: [src/pdxinfo]
   workflow_dispatch:
 
 concurrency: publish-release
@@ -23,22 +24,24 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Read VERSION
+      - name: Read the version from src/pdxinfo
         id: version
         run: |
-          version=$(tr -d '[:space:]' < VERSION)
+          version=$(sed -n 's/^version=//p' src/pdxinfo)
           echo "version=$version" >> "$GITHUB_OUTPUT"
           if git rev-parse -q --verify "refs/tags/v$version" > /dev/null; then
             echo "v$version is already released"
+            echo "released=true" >> "$GITHUB_OUTPUT"
+          elif ! grep -q "^## v$version " CHANGELOG.md 2>/dev/null; then
+            # src/pdxinfo changed outside a release pull request
+            echo "no CHANGELOG.md entry for v$version: not a release"
             echo "released=true" >> "$GITHUB_OUTPUT"
           fi
       - if: steps.version.outputs.released != 'true'
         uses: ./.github/actions/setup-playdate
       - name: Build
         if: steps.version.outputs.released != 'true'
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: tools/build_release.sh "$VERSION"
+        run: tools/build_release.sh
       - name: Create the release
         if: steps.version.outputs.released != 'true'
         env:
@@ -51,7 +54,7 @@ jobs:
             echo "## Install"
             echo "Download \`Chess-v$VERSION.pdx.zip\` below, upload it at [play.date/account/sideload](https://play.date/account/sideload/), then download it on the Playdate from Settings > Games."
             echo
-            echo "This is the git version (bundle ID \`com.trent.chess.git\`): it installs next to the Catalog or itch.io version and keeps its own saves. It's built for the Playdate; to play in the Simulator, build from source (\`git checkout v$VERSION && make\`)."
+            echo "It's the same game as the Catalog and itch.io versions: it updates an existing install and keeps its saves. It's built for the Playdate; to play in the Simulator, build from source (\`git checkout v$VERSION && make\`)."
           } > notes.md
           gh release create "v$VERSION" "build/release/Chess-v$VERSION.pdx.zip" \
               --target "$GITHUB_SHA" --title "v$VERSION" --notes-file notes.md
