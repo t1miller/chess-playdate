@@ -1,6 +1,7 @@
 # Starts a release: bumps the version in src/pdxinfo, adds the CHANGELOG.md entry and opens
 # the "Release vX.Y.Z" pull request. Merging that pull request publishes
-# the release (publish-release.yml). The first release is v1.0.0.
+# the release (publish-release.yml). It bumps the last vX.Y.Z tag, or before
+# the first tag the version in src/pdxinfo (the Catalog and itch.io version).
 #
 # Run it from the Actions tab, or: gh workflow run cut-release.yml -f bump=minor
 name: Cut release
@@ -9,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       bump:
-        description: Which part of the version to bump (the first release is always v1.0.0)
+        description: Which part of the version to bump
         type: choice
         options: [patch, minor, major]
         default: minor
