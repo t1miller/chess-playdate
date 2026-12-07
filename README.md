@@ -83,7 +83,7 @@ Releases are on the [Releases] page, as tags `vX.Y.Z`. Each has `Chess-vX.Y.Z.pd
 
 How a release is made:
 1. All changes reach `main` through pull requests, which need the **Tests** and **Build** checks to pass (`.github/workflows/ci.yml`).
-2. **Actions > Cut release > Run workflow** (or `gh workflow run cut-release.yml -f bump=minor`), choosing patch, minor or major. It sets the new version in `src/pdxinfo` and raises its `buildNumber` by one, adds the pull requests merged since the last release to `CHANGELOG.md` (`tools/cut_release.sh`) and opens a "Release vX.Y.Z" pull request. The first release is v1.0.0.
+2. **Actions > Cut release > Run workflow** (or `gh workflow run cut-release.yml -f bump=minor`), choosing patch, minor or major. It sets the new version in `src/pdxinfo` and raises its `buildNumber` by one, adds the pull requests merged since the last release to `CHANGELOG.md` (`tools/cut_release.sh`) and opens a "Release vX.Y.Z" pull request. It bumps the last release's tag, or before the first tag the version in `src/pdxinfo`.
 3. Run the Simulator tests and try the pull request's build (its CI run's **Chess.pdx** artifact) on a Playdate, then merge.
 4. Merging tags the commit `vX.Y.Z` and publishes the GitHub Release with the changelog entry and the `.pdx.zip` (`.github/workflows/publish-release.yml`). The same `.pdx` goes to the Catalog and itch.io.
 

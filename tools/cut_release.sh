@@ -8,8 +8,8 @@
 #
 #   tools/cut_release.sh <patch|minor|major>
 #
-# The last release is the newest vX.Y.Z tag. The first release (no tag yet)
-# is 1.0.0 whatever the bump, and its entry just says so.
+# The bump starts from the newest vX.Y.Z tag, or, before the first tag, from
+# the version in src/pdxinfo (1.0 is read as 1.0.0, so minor makes 1.1.0).
 # Prints the new version.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -20,13 +20,19 @@ case "$BUMP" in patch|minor|major) ;; *)
 esac
 
 LAST_TAG=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1)
+# the version to bump: the last release's, or before the first tag the
+# version in src/pdxinfo (the one on the Catalog and itch.io), as X.Y.Z
+CURRENT=${LAST_TAG#v}
+[ -n "$CURRENT" ] || CURRENT=$(sed -n 's/^version=//p' src/pdxinfo)
+IFS=. read -r MAJOR MINOR PATCH <<< "$CURRENT"
+MAJOR=${MAJOR:-0}; MINOR=${MINOR:-0}; PATCH=${PATCH:-0}
+case "$BUMP" in
+    major) NEXT="$((MAJOR + 1)).0.0" ;;
+    minor) NEXT="$MAJOR.$((MINOR + 1)).0" ;;
+    patch) NEXT="$MAJOR.$MINOR.$((PATCH + 1))" ;;
+esac
+
 if [ -n "$LAST_TAG" ]; then
-    IFS=. read -r MAJOR MINOR PATCH <<< "${LAST_TAG#v}"
-    case "$BUMP" in
-        major) NEXT="$((MAJOR + 1)).0.0" ;;
-        minor) NEXT="$MAJOR.$((MINOR + 1)).0" ;;
-        patch) NEXT="$MAJOR.$MINOR.$((PATCH + 1))" ;;
-    esac
     # GitHub's merge commits read "Merge pull request #N from owner/branch",
     # then a blank line and the pull request's title
     ENTRIES=$(git log --merges --first-parent --format='%s%x1f%b%x1e' "$LAST_TAG..HEAD" |
@@ -39,8 +45,7 @@ if [ -n "$LAST_TAG" ]; then
              }')
     [ -n "$ENTRIES" ] || ENTRIES="- No pull requests merged since the last release."
 else
-    NEXT=1.0.0
-    ENTRIES="- First release."
+    ENTRIES="- First release from GitHub; everything since version $CURRENT."
 fi
 
 BUILD=$(sed -n 's/^buildNumber=//p' src/pdxinfo)
