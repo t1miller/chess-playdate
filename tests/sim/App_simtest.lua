@@ -730,6 +730,27 @@ SimTest.add("app: new game asks for the game type, then the side", function()
     SimTest.expect(not isShown(vm.clockPanel), "no clocks")
 end)
 
+SimTest.add("app: every clock time fits its half of the clock panel", function()
+    startAppGame(true)
+    local panel = vm.clockPanel
+    local halves = { panel.width // 2 - 1, panel.width - panel.width // 2 - 1 }
+    for _, text in ipairs({ "30:00", "29:59", "15:00", "10:00", "9:59", "2:00", "0:20", "0:19.9", "0:00.0" }) do
+        for _, w in ipairs(halves) do
+            local _, width = panel:fitText(text, ClockPanel.textWidth(w))
+            SimTest.expect(width <= ClockPanel.textWidth(w),
+                ("%s fits a %d px half (%d px, room for %d)"):format(text, w, width, ClockPanel.textWidth(w)))
+        end
+    end
+    -- and on screen: classical starts at 30:00, rapid at 10:00
+    startTimedGame("classical", true)
+    SimTest.screenshot("37_classical_clocks")
+    vm:setTimeControl("rapid")
+    vm:startComputerGame(true)
+    waitForGameReady()
+    SimTest.screenshot("38_rapid_clocks")
+    endTimedGames()
+end)
+
 SimTest.add("app: a timed game runs the clocks from the second move", function()
     startTimedGame("blitz", true)
     SimTest.expect(isShown(vm.clockPanel), "clocks shown")

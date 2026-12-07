@@ -11,12 +11,17 @@ import 'game/ChessClock'
 local gfx <const> = playdate.graphics
 
 local CLOCK_PANEL_Z <const> = 100
+-- where a half's time may go: from TEXT_LEFT (past the disc) to
+-- TEXT_RIGHT_MARGIN short of its right edge (inside the border)
+local TEXT_LEFT <const> = 18
+local TEXT_RIGHT_MARGIN <const> = 4
 
 ---@class ClockPanel : _Sprite
 ---@field clock ChessClock?
 ---@field texts table<ClockSide, string> what each half shows
 ---@field toMove ClockSide?
 ---@field font _Font
+---@field fits { font: _Font, tracking: integer }[] fonts to try, widest first
 
 class('ClockPanel').extends(gfx.sprite)
 
@@ -30,6 +35,14 @@ function ClockPanel:init(x, y, width, height)
     self.texts = { white = "", black = "" }
     self.toMove = nil
     self.font = gfx.font.new("fonts/Roobert-11-Bold")
+    local numerals = gfx.font.new("fonts/Roobert-11-Medium-Numerals")
+    self.fits = {
+        { font = self.font, tracking = 1 },   -- the bold font's own spacing
+        { font = self.font, tracking = 0 },
+        { font = self.font, tracking = -1 },
+        { font = numerals, tracking = 0 },
+        { font = numerals, tracking = -1 },
+    }
     self:setCenter(0, 0)
     self:moveTo(x, y)
     self:setSize(width, height)
@@ -75,7 +88,7 @@ function ClockPanel:drawHalf(side, x, w)
     gfx.drawRoundRect(x + 1, 1, w - 2, h - 2, 6)
 
     -- the side's color: a disc, outlined for white
-    local cx, cy, r = x + 12, h // 2, 5
+    local cx, cy, r = x + 10, h // 2, 5
     local ink = inverted and gfx.kColorWhite or gfx.kColorBlack
     gfx.setColor(ink)
     if side == "black" then
@@ -85,11 +98,37 @@ function ClockPanel:drawHalf(side, x, w)
         gfx.drawCircleAtPoint(cx, cy, r)
     end
 
-    gfx.setFont(self.font)
+    -- the time, right-aligned between the disc and the border
+    local font = self:fitText(self.texts[side], ClockPanel.textWidth(w))
+    gfx.setFont(font)
     gfx.setImageDrawMode(inverted and gfx.kDrawModeFillWhite or gfx.kDrawModeFillBlack)
-    -- the font is 22 px tall; a smaller box draws nothing
-    gfx.drawTextInRect(self.texts[side], x + 20, (h - 22) // 2 + 1, w - 24, 22, nil, nil, kTextAlignment.right)
+    gfx.drawTextAligned(self.texts[side], x + w - TEXT_RIGHT_MARGIN, (h - 22) // 2 + 1, kTextAlignment.right)
     gfx.setImageDrawMode(gfx.kDrawModeCopy)
+end
+
+-- room for the time in a half `w` wide: from just after the disc to the border
+---@param w integer
+---@return integer
+function ClockPanel.textWidth(w)
+    return w - TEXT_LEFT - TEXT_RIGHT_MARGIN
+end
+
+-- the font to draw `text` in so it fits `width`: the bold font, then with
+-- tighter letter spacing, then the narrower numerals (e.g. "10:00" and
+-- "30:00" are too wide in the bold font as it is). Sets its tracking.
+---@param text string
+---@param width integer
+---@return _Font font
+---@return integer textWidth
+function ClockPanel:fitText(text, width)
+    local font, textWidth
+    for _, try in ipairs(self.fits) do
+        font = try.font
+        font:setTracking(try.tracking)
+        textWidth = font:getTextWidth(text)
+        if textWidth <= width then break end
+    end
+    return font, textWidth
 end
 
 function ClockPanel:draw()
