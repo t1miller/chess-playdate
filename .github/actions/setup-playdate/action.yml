@@ -1,30 +1,41 @@
 name: Set up the Playdate SDK
-description: Installs the Playdate SDK for Linux and the ARM compiler, and sets PLAYDATE_SDK_PATH.
+description: Installs the Playdate SDK for Linux and Arm's GNU toolchain (both cached), and sets PLAYDATE_SDK_PATH.
 inputs:
-  version:
+  sdk-version:
     description: Playdate SDK version
     default: "3.1.2"
+  arm-version:
+    description: Arm GNU toolchain version
+    default: "13.3.rel1"
 runs:
   using: composite
   steps:
-    - name: Cache the SDK
+    - name: Cache the SDK and toolchain
       id: cache
       uses: actions/cache@v4
       with:
-        path: ~/PlaydateSDK
-        key: playdate-sdk-linux-${{ inputs.version }}
-    - name: Download the SDK
+        path: |
+          ~/PlaydateSDK
+          ~/arm-gnu-toolchain
+        key: playdate-${{ inputs.sdk-version }}-arm-${{ inputs.arm-version }}
+    - name: Download the SDK and toolchain
       if: steps.cache.outputs.cache-hit != 'true'
       shell: bash
       env:
-        SDK_VERSION: ${{ inputs.version }}
+        SDK_VERSION: ${{ inputs.sdk-version }}
+        ARM_VERSION: ${{ inputs.arm-version }}
       run: |
-        mkdir -p ~/PlaydateSDK
-        curl -fsSL "https://download.panic.com/playdate_sdk/Linux/PlaydateSDK-$SDK_VERSION.tar.gz" |
+        set -euo pipefail
+        mkdir -p ~/PlaydateSDK ~/arm-gnu-toolchain
+        curl -fsSL --retry 3 --max-time 300 \
+            "https://download.panic.com/playdate_sdk/Linux/PlaydateSDK-$SDK_VERSION.tar.gz" |
             tar -xz -C ~/PlaydateSDK --strip-components=1
-    - name: Install the ARM compiler
+        curl -fsSL --retry 3 --max-time 600 \
+            "https://developer.arm.com/-/media/Files/downloads/gnu/$ARM_VERSION/binrel/arm-gnu-toolchain-$ARM_VERSION-x86_64-arm-none-eabi.tar.xz" |
+            tar -xJ -C ~/arm-gnu-toolchain --strip-components=1
+    - name: Set the paths
       shell: bash
       run: |
-        sudo apt-get update -q
-        sudo apt-get install -y -q gcc-arm-none-eabi libnewlib-arm-none-eabi
         echo "PLAYDATE_SDK_PATH=$HOME/PlaydateSDK" >> "$GITHUB_ENV"
+        echo "$HOME/arm-gnu-toolchain/bin" >> "$GITHUB_PATH"
+        "$HOME/arm-gnu-toolchain/bin/arm-none-eabi-gcc" --version | head -1
