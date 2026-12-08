@@ -477,7 +477,7 @@ SimTest.add("app: the new game dialog offers the computer, two players or puzzle
     local labels = {}
     for i, choice in ipairs(vm:showNewGameDialog().choices) do labels[i] = choice.label end
     vm.lastChoiceDialog:dismiss()
-    SimTest.expectEq(table.concat(labels, ", "), "vs Computer, Two Players, Online, Puzzles, Learning mode, About", "choices")
+    SimTest.expectEq(table.concat(labels, ", "), "vs Computer, Two Players, Online, Puzzles, Learning mode, About, Report a problem", "choices")
     -- second choice: two players
     local dialog = vm:showNewGameDialog()
     dialog:choose(2)
@@ -876,8 +876,7 @@ end)
 SimTest.add("app: About shows how strong each level is", function()
     startAppGame(true)
     local dialog = vm:showNewGameDialog()
-    SimTest.expectEq(dialog.choices[#dialog.choices].label, "About", "last choice")
-    dialog:choose(#dialog.choices)
+    dialog:choose(choiceIndex(dialog, "About"))
     SimTest.expect(vm.about:isShowing(), "about shown")
     SimTest.waitFrames(2)
     SimTest.screenshot("34_about")
@@ -894,6 +893,84 @@ SimTest.add("app: About shows how strong each level is", function()
     local back = assert(vm.lastChoiceDialog)
     SimTest.expect(back:isShowing() and back.title == "New Game", "back to the new game list")
     back:dismiss()
+end)
+
+SimTest.add("app: Report a problem sends the log, saves and description", function()
+    startAppGame(true)
+    userMove("e2", "e4")
+    waitForComputerReply()
+    local server = fakeServer()
+    local realTransport = vm.online.api.transport
+    vm.online.api.transport = server
+    vm.online.identity = { id = "p1", name = "alice", token = "secret-tok" }
+    vm.online.api:setToken("secret-tok")
+    playdate.datastore.write({ identity = vm.online.identity }, "online")
+
+    local dialog = vm:showNewGameDialog()
+    SimTest.expectEq(dialog.choices[#dialog.choices].label, "Report a problem", "last choice")
+    dialog:choose(#dialog.choices)
+    local report = vm.report
+    SimTest.expect(report:isShowing(), "report screen shown")
+    SimTest.waitFrames(2)
+    SimTest.screenshot("70_report")
+
+    -- type a description
+    report:choose()
+    SimTest.expect(report.typing, "keyboard up")
+    SimTest.waitFrames(15)
+    playdate.keyboard.text = "The clock froze after I castled, then the game closed."
+    playdate.keyboard.textChangedCallback()
+    SimTest.waitFrames(2)
+    SimTest.screenshot("71_report_typing")
+    playdate.keyboard.keyboardWillHideCallback(true)
+    playdate.keyboard.hide()
+    SimTest.waitFrames(15)
+    SimTest.expect(not report.typing, "keyboard gone")
+    SimTest.expectEq(report.description, "The clock froze after I castled, then the game closed.", "description kept")
+    SimTest.expectEq(report:rows()[report.selected].label, "Send report", "Send is next")
+    SimTest.screenshot("72_report_described")
+
+    -- offline: the description stays for another try
+    report:choose()
+    SimTest.expectEq(report.state, "sending", "sending")
+    local r = server:answer("/reports", nil, nil)
+    SimTest.waitFrames(2)
+    SimTest.expectEq(report.state, "editing", "back to editing")
+    SimTest.expect(report.message ~= nil and report.message:find("Data Disk", 1, true) ~= nil, "says how to copy the files")
+    SimTest.expectEq(report:rows()[report.selected].label, "Try again", "Try again")
+    SimTest.screenshot("73_report_offline")
+
+    -- sent
+    report:choose()
+    r = server:answer("/reports", 201, { id = "abcd", code = "KRQF" })
+    SimTest.expectEq(r.method, "POST", "posted")
+    SimTest.expectEq(r.headers.Authorization, nil, "no token in the request")
+    SimTest.expectEq(r.body.description, "The clock froze after I castled, then the game closed.", "description sent")
+    SimTest.expectEq(r.body.meta.mode, "vs computer", "mode sent")
+    SimTest.expect(r.body.meta.version ~= nil, "version sent")
+    SimTest.expect(r.body.files.debuglog ~= nil and #r.body.files.debuglog.lines > 0, "log sent")
+    SimTest.expect(r.body.files.gameSave ~= nil, "the game on the board was saved and sent")
+    SimTest.expectEq(r.body.files.online.identity.name, "alice", "online file sent")
+    SimTest.expectEq(r.body.files.online.identity.token, nil, "but not its token")
+    SimTest.waitFrames(2)
+    SimTest.expectEq(report.state, "sent", "sent")
+    SimTest.expect(report.message:find("KRQF", 1, true) ~= nil, "shows the code")
+    SimTest.screenshot("74_report_sent")
+
+    report:choose()
+    SimTest.expect(not report:isShowing(), "Done closes it")
+    local back = assert(vm.lastChoiceDialog)
+    SimTest.expect(back:isShowing() and back.title == "New Game", "back to the new game list")
+    back:dismiss()
+    report:show()
+    SimTest.expectEq(report.description, "", "a new report starts empty")
+    report:hide()
+    vm.lastChoiceDialog:dismiss()
+
+    vm.online.api.transport = realTransport
+    vm.online.api:setToken(nil)
+    vm.online.identity = nil
+    playdate.datastore.delete("online")
 end)
 
 SimTest.add("app: levels 4-6 stop after their number of positions", function()
@@ -1409,4 +1486,37 @@ SimTest.add("app: gallery of dialogs and lists", function()
     d:dismiss()
     vm.onlineView = nil
     vm.online.lichess = { linked = false, games = {}, challenges = {} }
+end)
+
+-- ---------- the log kept for bug reports (debug/DebugLog.lua)
+
+SimTest.add("app: the last session's log and a crash are kept for reports", function()
+    local store = playdate.datastore
+    local savedPrevious = DebugLog.previousCleanExit
+    store.write({ lines = { "09:00:00.000 from the session that crashed" } }, "debuglog")
+    store.write({ cleanExit = false }, "session")
+
+    DebugLog.start()
+    SimTest.expectEq(DebugLog.previousCleanExit, false, "the last session didn't end cleanly")
+    local previous = store.read("debuglog-previous")
+    SimTest.expectEq(previous and previous.lines[1], "09:00:00.000 from the session that crashed", "its log kept")
+    SimTest.expectEq(store.read("session").cleanExit, false, "this session not ended yet")
+
+    -- a Lua error is logged with its traceback and written at once
+    local ok, trace = xpcall(function() error("boom") end, debug.traceback)
+    SimTest.expect(not ok, "raised")
+    DebugLog.logError(tostring(trace))
+    local lines = store.read("debuglog").lines
+    local crash = nil
+    for _, line in ipairs(lines) do
+        if line:find("CRASH", 1, true) then crash = line end
+    end
+    SimTest.expect(crash ~= nil and crash:find("boom", 1, true) ~= nil, "crash written: " .. tostring(crash))
+    SimTest.expect(lines[#lines]:find("CRASH", 1, true) == nil, "traceback lines follow it")
+
+    DebugLog.markCleanExit()
+    SimTest.expectEq(store.read("session").cleanExit, true, "a clean exit is noted")
+    DebugLog.start()
+    SimTest.expectEq(DebugLog.previousCleanExit, true, "and seen at the next launch")
+    DebugLog.previousCleanExit = savedPrevious
 end)

@@ -11,7 +11,8 @@
     "db:migrate:remote": "wrangler d1 migrations apply chess --remote",
     "deploy": "wrangler deploy",
     "bot": "node scripts/bot.mjs",
-    "local": "tsx scripts/local-server.ts"
+    "local": "tsx scripts/local-server.ts",
+    "reports": "node scripts/reports.mjs"
   },
   "dependencies": {
     "chess.js": "^1.4.0"

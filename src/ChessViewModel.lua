@@ -15,6 +15,8 @@ import 'ui/ClockPanel'
 import 'game/ChessClock'
 import 'game/Levels'
 import 'ui/AboutScreen'
+import 'ui/ReportScreen'
+import 'debug/BugReport'
 import 'online/OnlineConfig'
 import 'online/HttpTransport'
 import 'online/OnlineApi'
@@ -81,6 +83,7 @@ local USER_MOVE_LANDS_MS <const> = 300
 ---@field offlineNoticeShown boolean "can't reach the server" was shown since the last success
 ---@field lastChoiceDialog ChoiceDialog? the last list dialog opened (tests)
 ---@field about AboutScreen how strong the computer is
+---@field report ReportScreen new game > Report a problem
 ---@field localGameWasWhite boolean? the side the game on this Playdate was played from, while an online game is shown
 ---@field timeControlKey string the clock for new games: "none" or a ChessClock.CONTROLS key
 ---@field clock ChessClock? the timed game's clocks (nil for untimed and online games)
@@ -799,6 +802,7 @@ function ChessViewModel:setupOnline()
     self.onlineView = nil
     self.offlineNoticeShown = false
     self.about = AboutScreen()
+    self.report = ReportScreen(function(description, done) self:sendReport(description, done) end)
     self.lobby = LobbyScreen(self.online, {
         openGame = function(id) self:openOnlineGame(id) end,
         close = function() self:closeLobby() end,
@@ -1256,6 +1260,7 @@ function ChessViewModel:showNewGameDialog()
             again:markDirty()
         end },
         { label = "About", detail = "how strong?", run = function() self:showAbout() end },
+        { label = "Report a problem", run = function() self:showReport() end },
     }
     if self.puzzle and self.gameSave:exists() then
         table.insert(choices, 1, { label = "Back to Your Game", run = function()
@@ -1366,6 +1371,69 @@ end
 function ChessViewModel:showAbout()
     self.about:show(function() self:showNewGameDialog() end)
     return self.about
+end
+
+---@return ReportScreen
+function ChessViewModel:showReport()
+    self.report:show(function() self:showNewGameDialog() end)
+    return self.report
+end
+
+-- send a bug report (debug/BugReport.lua) to the server: the log, the saved
+-- files (the game on the board saved first) and the player's description.
+-- done(code) when the server has it, done(nil, message) if not.
+---@param description string
+---@param done fun(code: string?, message: string?)
+function ChessViewModel:sendReport(description, done)
+    self:saveGame()
+    self.settings:save()
+    DebugLog.add("sending a bug report (%d characters of description)", #description)
+    DebugLog.flush()
+
+    local metadata = playdate.metadata or {}
+    -- not in every SDK's type definitions, so looked up by name
+    local systemInfo = rawget(playdate, "systemInfo") or {}
+    local apiVersion = playdate.apiVersion()
+    local game = self.chessGame
+    local mode = self.puzzle and "puzzles" or (game.remote and "online")
+        or (self.twoPlayer and "two players") or "vs computer"
+    local fenOk, fen = pcall(function() return game.game:fen() end)
+    local meta = {
+        version = metadata.version,
+        buildNumber = metadata.buildNumber,
+        bundleID = metadata.bundleID,
+        apiVersion = apiVersion,
+        sdk = systemInfo.sdk,
+        osBuild = systemInfo.buildtime,
+        simulator = rawget(playdate, "isSimulator") == true or rawget(playdate, "isSimulator") == 1,
+        sentAt = playdate.getSecondsSinceEpoch(),
+        luaMemoryKB = math.floor(collectgarbage("count")),
+        battery = math.floor(playdate.getBatteryPercentage()),
+        mode = mode,
+        difficulty = self.difficulty,
+        fen = fenOk and fen or nil,
+        previousCleanExit = DebugLog.previousCleanExit,
+    }
+    local ok, report, body = pcall(BugReport.build, playdate.datastore.read, json.encode, meta, description)
+    if not ok then
+        DebugLog.add("ERROR building the bug report: %s", tostring(report))
+        done(nil, "Couldn't put the report together.")
+        return
+    end
+    self.online.api:sendReport(body, function(result, err)
+        if result and type(result.code) == "string" then
+            DebugLog.add("bug report sent: %s", result.code)
+            done(result.code)
+            return
+        end
+        DebugLog.add("bug report not sent: %s %s", err and err.kind or "?", err and err.message or "")
+        if err and (err.kind == "offline" or err.kind == "denied") then
+            done(nil, err.message .. " Try again on wifi, or copy the files with Settings > System > "
+                .. "Reboot to Data Disk (Data/" .. tostring(metadata.bundleID) .. ").")
+        else
+            done(nil, err and err.message or "The server didn't take the report.")
+        end
+    end)
 end
 
 -- the clock for the game about to start: untimed, or a time control; then
@@ -1540,6 +1608,7 @@ function ChessViewModel:updateClock()
     end
     local playing = self.isGameReady and not game.remote and not game:isGameOver()
         and not game:isGameLoading() and not self.lobby:isShowing() and not self.about:isShowing()
+        and not self.report:isShowing()
     if playing then
         clock:resume()
         local side = clock:flagged()
