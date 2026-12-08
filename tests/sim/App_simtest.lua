@@ -607,8 +607,10 @@ SimTest.add("app: an online game is played through the lobby", function()
     -- the lobby lists the game waiting on us
     vm:showLobby()
     SimTest.expect(vm.lobby:isShowing(), "lobby shown")
-    local r = server:answer("/games", 200, { games = { onlineGame({ yourTurn = true, ply = 1 }) } })
+    local r = server:answer("/games", 200, { games = { onlineGame({ yourTurn = true, ply = 1 }) },
+        activity = { online = 3, looking = 1 } })
     SimTest.expectEq(r.headers.Authorization, "Bearer tok", "token sent")
+    SimTest.expectEq(vm.online.activity and vm.online.activity.online, 3, "who's online kept for the header")
     server:answer("/lobby", 200, { games = { { id = "g2", creator = "carol", yourColor = "white", createdAt = 1 } } })
     SimTest.waitFrames(2)
     local rows = vm.lobby:rows()

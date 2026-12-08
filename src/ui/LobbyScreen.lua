@@ -689,9 +689,18 @@ function LobbyScreen:draw()
         if self.tab == 3 and self.online.lichess.username then
             name = "Lichess: " .. self.online.lichess.username
         end
+        local nameLeft = 390
         if name then
             gfx.setFont(self.font)
             gfx.drawTextAligned(plainText(name), 390, 6, kTextAlignment.right)
+            nameLeft = 390 - self.font:getTextWidth(plainText(name))
+        end
+        -- who else is around on this server (not Lichess), between the two
+        local activity = self.tab ~= 3 and OnlineGames.activityText(self.online.activity)
+        if activity then
+            gfx.setFont(self.smallFont)
+            local left = 10 + self.titleFont:getTextWidth("Online Chess") + 14
+            gfx.drawTextInRect(activity, left, 8, nameLeft - 14 - left, self.smallFont:getHeight(), nil, "...")
         end
         gfx.setImageDrawMode(gfx.kDrawModeCopy)
 

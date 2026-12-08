@@ -116,6 +116,7 @@ Menu > new game > Online opens the lobby:
 - **My Games**: your games, the ones waiting on you first.
 - **Open Games**: games anyone can join.
 - You can also start an open or private game, or join one with a 4-letter code.
+- The header shows who else is around, e.g. "3 others online, 1 looking". "Online" means the player's Playdate talked to the server in the last 2 minutes. "Looking" means one of those players has an open game waiting for an opponent. Lichess players aren't counted: Lichess's API doesn't say how many people are seeking.
 
 Games are untimed correspondence, so you can play several over days. Menu > game options has resign, draw and back to lobby; your offline game is kept meanwhile. The server (`server/`) is a Cloudflare Worker that checks every move; the client is `src/online/`.
 

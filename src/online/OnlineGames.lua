@@ -68,6 +68,11 @@
 ---@field yourColor "white"|"black"
 ---@field createdAt integer
 
+-- other players around, from the server (with "my games")
+---@class OnlineActivity
+---@field online integer other players whose Playdate asked the server something in the last 2 minutes
+---@field looking integer? of those, the ones with an open game waiting (nil when the lobby is off)
+
 ---@class OnlineIdentity
 ---@field id string
 ---@field name string
@@ -91,6 +96,7 @@
 ---@field identity OnlineIdentity?
 ---@field inbox GameView[]
 ---@field lobbyGames LobbyGame[]
+---@field activity OnlineActivity? from the last list of my games
 ---@field cachedGames table<string, {view: GameView, moves: string[]}>
 ---@field active ActiveGame?
 ---@field pendingMove {id: string, ply: integer, uci: string}?
@@ -120,6 +126,7 @@ function OnlineGames.new(api, store, clock, config)
     self.identity = nil
     self.inbox = {}
     self.lobbyGames = {}
+    self.activity = nil
     self.cachedGames = {}
     self.active = nil
     self.pendingMove = nil
@@ -328,6 +335,27 @@ function OnlineGames:yourTurnCount()
     return n
 end
 
+-- "3 others online, 1 looking": the lobby's header (nil before the server says)
+---@param activity OnlineActivity?
+---@return string?
+function OnlineGames.activityText(activity)
+    if activity == nil then return nil end
+    local online = activity.online
+    local text
+    if online <= 0 then
+        text = "No one else online"
+    elseif online == 1 then
+        text = "1 other online"
+    else
+        text = ("%d others online"):format(online)
+    end
+    local looking = activity.looking
+    if looking and looking > 0 then
+        text = text .. (", %d looking"):format(looking)
+    end
+    return text
+end
+
 ---@param callback fun(err: OnlineError?)?
 function OnlineGames:refreshInbox(callback)
     if self.busy.inbox then return end
@@ -337,6 +365,9 @@ function OnlineGames:refreshInbox(callback)
         self.busy.inbox = false
         if result then
             self.inbox = result.games or {}
+            if type(result.activity) == "table" and type(result.activity.online) == "number" then
+                self.activity = result.activity
+            end
             self:save()
             self:notify("inboxChanged")
         else
