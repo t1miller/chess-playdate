@@ -19,6 +19,7 @@ import 'helper/Utils'
 -- leaves the lobby. The first visit asks for a name other players will see.
 
 local gfx <const> = playdate.graphics
+local keyboard <const> = playdate.keyboard
 
 local LOBBY_Z <const> = 900
 local HEADER_H <const> = 28
@@ -61,6 +62,7 @@ local QR_SIZE <const> = 150
 ---@field drawnPhase integer? the dots' last drawn step
 ---@field qrImage _Image? the Lichess link address as a QR code
 ---@field qrFor string? the address qrImage encodes (or is being made for)
+---@field typing string? the keyboard is up: what it's asking for ("Lichess username")
 ---@field inputHandler table
 
 class('LobbyScreen').extends(gfx.sprite)
@@ -389,7 +391,7 @@ function LobbyScreen:startSeek(control, rated)
 end
 
 function LobbyScreen:challengeLichess()
-    self:showKeyboard("", 30, nil, function(username)
+    self:showKeyboard("Your friend's Lichess username", "", 30, nil, function(username)
         username = username:gsub("^%s+", ""):gsub("%s+$", "")
         if #username < 2 or not username:match("^[%w_%-]+$") then
             self:setMessage("That isn't a Lichess username")
@@ -485,16 +487,25 @@ function LobbyScreen:unlinkLichess()
     dialog:show()
 end
 
+-- the keyboard, with what's typed so far shown beside it (see drawTyping)
+---@param prompt string what to type, above the text
 ---@param initial string
 ---@param maxLength integer
 ---@param transform (fun(text: string): string)?
 ---@param onDone fun(text: string)
-function LobbyScreen:showKeyboard(initial, maxLength, transform, onDone)
-    TextInput.show(initial, maxLength, transform, onDone)
+function LobbyScreen:showKeyboard(prompt, initial, maxLength, transform, onDone)
+    self.typing = prompt
+    self:markDirty()
+    TextInput.show(initial, maxLength, transform, onDone, function()
+        self:markDirty()
+    end, function()
+        self.typing = nil
+        self:markDirty()
+    end)
 end
 
 function LobbyScreen:askName()
-    self:showKeyboard(self.online:playerName() or "", 12, nil, function(name)
+    self:showKeyboard("Your name (3-12 letters, numbers or _)", self.online:playerName() or "", 12, nil, function(name)
         if #name < 3 or not name:match(NAME_PATTERN) then
             self:setMessage("Names are 3-12 letters, numbers or _")
             return
@@ -519,7 +530,7 @@ function LobbyScreen:register(name)
 end
 
 function LobbyScreen:askCode()
-    self:showKeyboard("", 4, string.upper, function(code)
+    self:showKeyboard("The game's 4-letter code", "", 4, string.upper, function(code)
         if #code ~= 4 then
             self:setMessage("Codes are 4 letters")
             return
@@ -674,6 +685,25 @@ function LobbyScreen:drawLichessPanel()
     gfx.drawTextInRect(plainText(self.busy or self.message or footer), 10, FOOTER_Y + 3, 380, 18, nil, "...")
 end
 
+-- while the keyboard is up: the prompt and what's typed, left of it
+function LobbyScreen:drawTyping()
+    local w = keyboard.left() - 20
+    gfx.setFont(self.font)
+    gfx.drawTextInRect(plainText(self.typing), 10, TABS_Y + 4, w, 44)
+    local boxY, boxH = TABS_Y + 52, self.titleFont:getHeight() + 12
+    gfx.setColor(gfx.kColorBlack)
+    gfx.setLineWidth(2)
+    gfx.drawRoundRect(10, boxY, w, boxH, 4)
+    gfx.setLineWidth(1)
+    -- the end of the text, if it's wider than the box
+    local text = plainText(keyboard.text or "") .. "|"
+    local textW = self.titleFont:getTextWidth(text)
+    gfx.setClipRect(16, boxY, w - 12, boxH)
+    gfx.setFont(self.titleFont)
+    gfx.drawText(text, 16 + math.min(0, w - 12 - textW), boxY + 6)
+    gfx.clearClipRect()
+end
+
 function LobbyScreen:draw()
     gfx.pushContext()
         gfx.setColor(gfx.kColorWhite)
@@ -703,6 +733,12 @@ function LobbyScreen:draw()
             gfx.drawTextInRect(activity, left, 8, nameLeft - 14 - left, self.smallFont:getHeight(), nil, "...")
         end
         gfx.setImageDrawMode(gfx.kDrawModeCopy)
+
+        if self.typing then
+            self:drawTyping()
+            gfx.popContext()
+            return
+        end
 
         -- tabs
         local inbox = #self.online.inbox
