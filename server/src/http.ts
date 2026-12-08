@@ -34,6 +34,23 @@ export async function sha256Hex(text: string): Promise<string> {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+// best effort, per Worker instance: stops a runaway client, not an attacker
+const requestCounts = new Map<string, { windowStart: number; count: number }>();
+
+// at most `limit` calls with this key per `windowMs`, or a 429
+export function limitRate(key: string, now: number, limit: number, windowMs: number): void {
+  const entry = requestCounts.get(key);
+  if (!entry || now - entry.windowStart >= windowMs) {
+    if (requestCounts.size > 10_000) requestCounts.clear();
+    requestCounts.set(key, { windowStart: now, count: 1 });
+    return;
+  }
+  entry.count += 1;
+  if (entry.count > limit) {
+    throw new HttpError(429, "rate_limited", "too many requests; slow down");
+  }
+}
+
 export async function readBody(request: Request): Promise<Record<string, unknown>> {
   try {
     const body = await request.json();

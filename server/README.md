@@ -7,9 +7,11 @@ Cloudflare Worker with a D1 (SQLite) database. The game talks to it with
 - `src/api.ts`: the HTTP API (endpoints listed at the top of the file)
 - `src/lichess.ts`: playing Lichess through the Worker (see "Lichess" below)
 - `src/rules.ts`: move checking and game endings, with [chess.js]
+- `src/reports.ts`: bug reports from the game (see "Bug reports" below)
 - `migrations/`: the database tables
 - `scripts/local-server.ts`: the same API on plain Node with an in-memory database
 - `scripts/bot.mjs`: a test opponent that plays random legal moves
+- `scripts/reports.mjs`: lists and downloads bug reports (`npm run reports`)
 
 Players are anonymous: signing up gives a random token (the server keeps only
 its hash) and a name others see. Games are created open (listed in the lobby)
@@ -70,6 +72,52 @@ npm run deploy
 ```
 
 Changing the key makes every stored link unreadable (players link again).
+
+## Bug reports
+
+In the game, Menu > new game > Report a problem sends `POST /reports` with
+the player's description, facts about the game and device, and the game's
+saved files (`src/debug/BugReport.lua` in the game). The online token is
+removed before sending.
+- **No token needed,** so players who never played online can send one.
+- **Limits:** at most 256 KB, and 5 reports per IP address every 10 minutes.
+  The IP address is only used for that limit and is never stored.
+- **Storage:** each report goes into the `reports` table
+  (`migrations/0004_reports.sql`). The reply has a 4-letter code that the
+  Playdate shows, so a player can mention it. The daily job removes reports
+  after 90 days.
+- **Email:** each report is emailed through [Resend] with every file attached
+  as JSON, but only when two secrets are set. The email is sent after the
+  reply, and a failed email only shows in the Worker's log; the report is
+  in D1 either way.
+
+Setting up the email (once). Resend's free plan allows 100 emails a day.
+Without a verified domain, Resend's test sender only delivers to the address
+you signed up with, which is fine for this.
+
+```sh
+npx wrangler secret put RESEND_API_KEY     # an API key from resend.com
+npx wrangler secret put REPORT_EMAIL_TO    # your Resend account's address
+# optional, once you verify a domain with Resend:
+# npx wrangler secret put REPORT_EMAIL_FROM   e.g. "Chess reports <reports@example.com>"
+npm run db:migrate:remote                  # migrations/0004_reports.sql
+npm run deploy
+```
+
+Reading reports (uses wrangler, so `npx wrangler login` first):
+
+```sh
+npm run reports                # the newest 20: code, date, version, "crash", size, description
+npm run reports -- --all 100   # the newest 100
+npm run reports -- KRQF        # saves reports/<date>-KRQF-<id>/ (git-ignored)
+```
+
+A saved report has `description.txt`, `meta.json`, and `data/` with the
+game's files under their datastore names. Copying `data/*.json` into
+`~/Developer/PlaydateSDK/Disk/Data/com.trent.chess/` loads the player's
+saved game, settings and puzzles in the Simulator. This replaces your own
+saved data there. `online.json` arrives without a token, so online play
+asks for a name again.
 
 ## Running it
 
@@ -139,3 +187,4 @@ SIM_TEST_MAIN=tests/net/main.lua tests/run_sim_tests.sh   # terminal 3, from the
 ```
 
 [chess.js]: https://github.com/jhlywa/chess.js
+[Resend]: https://resend.com

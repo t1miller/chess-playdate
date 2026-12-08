@@ -15,14 +15,17 @@
 //   POST   /games/:id/cancel                        -> {ok: true}  cancel a game nobody joined
 //   DELETE /games/:id                               -> {ok: true}  the same
 //
-// Everything but POST /players needs "Authorization: Bearer <token>".
+//   POST   /reports            {description, meta, files} -> {id, code}   a bug report (reports.ts)
+//
+// Everything but POST /players and POST /reports needs "Authorization: Bearer <token>".
 // Lichess play (/lichess/..., and the /l/:code linking page) is in lichess.ts.
 
-import { CODE_LETTERS, HttpError, ID_LETTERS, json, randomString, readBody, sha256Hex } from "./http";
+import { CODE_LETTERS, HttpError, ID_LETTERS, json, limitRate, randomString, readBody, sha256Hex } from "./http";
 import { handleLichess, handlePublicLichess, type LichessEnv } from "./lichess";
+import { cleanupReports, createReport, type ReportsEnv } from "./reports";
 import { checkMove, colorToMove, otherColor, plyOf, positionAfter, splitMoves, type Color, type Result } from "./rules";
 
-export interface Env extends LichessEnv {
+export interface Env extends LichessEnv, ReportsEnv {
   DB: D1Database;
   CODES_ONLY?: string;
 }
@@ -84,20 +87,8 @@ export interface GameView {
   updatedAt: number;
 }
 
-// best effort, per Worker instance: stops a runaway client, not an attacker
-const requestCounts = new Map<string, { windowStart: number; count: number }>();
-
 function rateLimit(key: string, now: number): void {
-  const entry = requestCounts.get(key);
-  if (!entry || now - entry.windowStart >= 60_000) {
-    if (requestCounts.size > 10_000) requestCounts.clear();
-    requestCounts.set(key, { windowStart: now, count: 1 });
-    return;
-  }
-  entry.count += 1;
-  if (entry.count > LIMITS.requestsPerMinute) {
-    throw new HttpError(429, "rate_limited", "too many requests; slow down");
-  }
+  limitRate(key, now, LIMITS.requestsPerMinute, 60_000);
 }
 
 async function authenticate(request: Request, env: Env, now: number): Promise<Player> {
@@ -393,12 +384,13 @@ async function cancelGame(env: Env, player: Player, id: string): Promise<Respons
 
 // ---------- routing
 
-export async function handle(request: Request, env: Env, now = Date.now()): Promise<Response> {
+export async function handle(request: Request, env: Env, now = Date.now(), ctx?: ExecutionContext): Promise<Response> {
   const url = new URL(request.url);
   const parts = url.pathname.split("/").filter((p) => p !== "");
   const method = request.method;
   try {
     if (method === "POST" && url.pathname === "/players") return await createPlayer(request, env, now);
+    if (method === "POST" && url.pathname === "/reports") return await createReport(request, env, now, ctx);
     if (method === "GET" && url.pathname === "/") return json({ ok: true, service: "chess-playdate" });
     if (method === "GET") {
       const page = await handlePublicLichess(url, env, parts, now);
@@ -447,5 +439,6 @@ export async function cleanup(env: Env, now = Date.now()): Promise<void> {
          result = CASE ply % 2 WHEN 0 THEN 'black' ELSE 'white' END
        WHERE status = 'active' AND updated_at < ?`,
     ).bind(now, now - LIMITS.moveTimeoutMs),
+    cleanupReports(env, now),
   ]);
 }

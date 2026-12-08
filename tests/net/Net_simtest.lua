@@ -9,7 +9,30 @@ import 'online/OnlineGames'
 import 'engine/numbfish/Numbfish'
 import 'engine/numbfish/NumbfishGame'
 
+import 'debug/BugReport'
+
 local OUR_MOVES <const> = 15
+
+SimTest.add("net: sends a bug report over HTTP", function()
+    local transport = HttpTransport.new(OnlineConfig.localServer)
+    GameLoop.addUpdater(function() transport:update() end)
+    local api = OnlineApi.new(transport, { encode = json.encode, decode = json.decode })
+
+    playdate.datastore.write({ lines = { "10:00:00.000 a line from the net test" } }, "debuglog")
+    playdate.datastore.write({ identity = { id = "p1", name = "nettest", token = "never-sent" } }, "online")
+    local report, body = BugReport.build(playdate.datastore.read, json.encode,
+        { version = playdate.metadata.version, mode = "net test" }, "Sent by tests/net/Net_simtest.lua")
+    SimTest.expectEq(report.files.online.identity.token, nil, "no token")
+    SimTest.expect(body:find("never-sent", 1, true) == nil, "token not in the body")
+
+    local done, result, err = false, nil, nil
+    api:sendReport(body, function(r, e) done, result, err = true, r, e end)
+    SimTest.waitUntil(function() return done end, 30, "the server")
+    SimTest.expect(result ~= nil and type(result.code) == "string" and #result.code == 4,
+        "got a report code (" .. tostring(err and (err.kind .. ": " .. err.message)) .. ")")
+    SimTest.print("report code " .. tostring(result and result.code))
+    playdate.datastore.delete("online")
+end)
 
 SimTest.add("net: joins the bot's game and plays it over HTTP", function()
     local transport = HttpTransport.new(OnlineConfig.localServer)

@@ -58,18 +58,23 @@ end
 
 ---@param method string
 ---@param path string
----@param body table?
+---@param body (table|string)? a table to send as JSON, or JSON already encoded
 ---@param callback OnlineCallback
 ---@param timeoutMs integer? for requests the server holds open
-function OnlineApi:call(method, path, body, callback, timeoutMs)
+---@param anonymous boolean? don't send the token
+function OnlineApi:call(method, path, body, callback, timeoutMs, anonymous)
     local headers = { ["Accept"] = "application/json" }
-    if self.token then
+    if self.token and not anonymous then
         headers["Authorization"] = "Bearer " .. self.token
     end
     local text = nil
     if body ~= nil then
         headers["Content-Type"] = "application/json"
-        text = self.codec.encode(body)
+        if type(body) == "string" then
+            text = body
+        else
+            text = self.codec.encode(body)
+        end
     end
     self.transport:request(method, path, headers, text, function(status, responseText, transportErr)
         if status == nil then
@@ -186,6 +191,15 @@ end
 ---@param callback OnlineCallback {ok = true}
 function OnlineApi:cancel(id, callback)
     self:call("POST", "/games/" .. id .. "/cancel", nil, callback)
+end
+
+-- a bug report (debug/BugReport.lua), already encoded; sent without the
+-- token, which the server doesn't need for it. Up to 200 KB goes up slowly
+-- over the Playdate's wifi, hence the timeout.
+---@param body string JSON
+---@param callback OnlineCallback {id, code}
+function OnlineApi:sendReport(body, callback)
+    self:call("POST", "/reports", body, callback, 90000, true)
 end
 
 -- ---------- Lichess (server/src/lichess.ts)

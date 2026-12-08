@@ -487,5 +487,33 @@ do
     eq(#env.games.lichess.challenges, 0, "challenge answered")
 end
 
+-- ---------- bug reports: sent as already-encoded JSON, with a long timeout
+
+do
+    local transport = fakeTransport()
+    local api = OnlineApi.new(transport, {
+        encode = function() error("the report is already encoded") end,
+        decode = function(v) return v end,
+    })
+    api:setToken("tok")
+    local code, failure
+    api:sendReport('{"description":"x"}', function(res, err)
+        code = res and res.code
+        failure = err
+    end)
+    local r = transport:answer(200, { id = "r1", code = "K7QF" })
+    eq(r.method, "POST", "report method")
+    eq(r.path, "/reports", "report path")
+    eq(r.body, '{"description":"x"}', "report body sent as is")
+    eq(r.headers["Content-Type"], "application/json", "report content type")
+    eq(r.headers["Authorization"], nil, "report sent without the token")
+    eq(r.timeoutMs > 20000, true, "report gets a long timeout")
+    eq(code, "K7QF", "report code")
+
+    api:sendReport("{}", function(res, err) failure = err end)
+    transport:answer(nil, "", "timed out")
+    eq(failure and failure.kind, "offline", "report offline")
+end
+
 print(("%d checks, %d failures"):format(checks, failures))
 if failures > 0 then os.exit(1) end ---@diagnostic disable-line: undefined-global

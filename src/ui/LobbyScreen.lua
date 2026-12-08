@@ -1,10 +1,10 @@
 import "CoreLibs/object"
 import "CoreLibs/sprites"
 import "CoreLibs/graphics"
-import "CoreLibs/keyboard"
 import "CoreLibs/qrcode"
 
 import 'ui/ChoiceDialog'
+import 'ui/TextInput'
 import 'helper/Utils'
 
 -- LobbyScreen: the online lobby, drawn over the whole screen.
@@ -19,7 +19,6 @@ import 'helper/Utils'
 -- leaves the lobby. The first visit asks for a name other players will see.
 
 local gfx <const> = playdate.graphics
-local keyboard <const> = playdate.keyboard
 
 local LOBBY_Z <const> = 900
 local HEADER_H <const> = 28
@@ -491,18 +490,7 @@ end
 ---@param transform (fun(text: string): string)?
 ---@param onDone fun(text: string)
 function LobbyScreen:showKeyboard(initial, maxLength, transform, onDone)
-    keyboard.textChangedCallback = function()
-        local text = keyboard.text
-        if transform then text = transform(text) end
-        if #text > maxLength then text = text:sub(1, maxLength) end
-        if text ~= keyboard.text then keyboard.text = text end
-    end
-    keyboard.keyboardWillHideCallback = function(ok)
-        keyboard.textChangedCallback = nil
-        keyboard.keyboardWillHideCallback = nil
-        if ok then onDone(keyboard.text) end
-    end
-    keyboard.show(initial)
+    TextInput.show(initial, maxLength, transform, onDone)
 end
 
 function LobbyScreen:askName()

@@ -19,6 +19,8 @@ local ROW_INSET <const> = 8
 local DETAIL_GAP <const> = 14
 local TITLE_HEIGHT <const> = 34
 local ROW_HEIGHT <const> = 24
+-- the most the dialog can be: the screen, less a little margin
+local MAX_HEIGHT <const> = 236
 local FOOTER_HEIGHT <const> = 22
 
 ---@class Choice
@@ -31,6 +33,7 @@ local FOOTER_HEIGHT <const> = 22
 ---@field choices Choice[]
 ---@field onBack fun()?
 ---@field selected integer
+---@field rowHeight integer
 ---@field showing boolean
 ---@field titleFont _Font
 ---@field font _Font
@@ -63,7 +66,9 @@ function ChoiceDialog:init(title, choices, onBack)
         width = math.max(width, w)
     end
     width = math.min(MAX_WIDTH, width)
-    local height = PADDING + TITLE_HEIGHT + #choices * ROW_HEIGHT + FOOTER_HEIGHT
+    -- long lists get shorter rows, to stay on screen
+    self.rowHeight = math.min(ROW_HEIGHT, (MAX_HEIGHT - PADDING - TITLE_HEIGHT - FOOTER_HEIGHT) // math.max(1, #choices))
+    local height = PADDING + TITLE_HEIGHT + #choices * self.rowHeight + FOOTER_HEIGHT
     self:setSize(width, height)
     self:moveTo(200, 120)
     self:setZIndex(DIALOG_Z)
@@ -129,8 +134,8 @@ function ChoiceDialog:draw()
         gfx.drawTextInRect(plainText(self.title), PADDING, PADDING, w - 2 * PADDING, TITLE_HEIGHT, nil, "...",
             kTextAlignment.center)
 
-        -- each row's highlight is ROW_HEIGHT - 2 tall; text is centred in it
-        local pillH = ROW_HEIGHT - 2
+        -- each row's highlight is rowHeight - 2 tall; text is centred in it
+        local pillH = self.rowHeight - 2
         local labelY = (pillH - self.font:getHeight()) // 2
         local detailY = (pillH - self.smallFont:getHeight()) // 2 + 1
         local y = PADDING + TITLE_HEIGHT
@@ -153,7 +158,7 @@ function ChoiceDialog:draw()
             gfx.setFont(self.font)
             local left = PADDING + ROW_INSET
             gfx.drawTextInRect(plainText(choice.label), left, y + labelY, right - left, self.font:getHeight(), nil, "...")
-            y += ROW_HEIGHT
+            y += self.rowHeight
         end
 
         gfx.setImageDrawMode(gfx.kDrawModeFillWhite)
