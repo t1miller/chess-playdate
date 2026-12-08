@@ -164,6 +164,7 @@ Menu > new game > Report a problem sends a bug report to the online-play server.
 | <img src="docs/media/screenshots/puzzle-solved.png" width="260" alt="Solved"><br>Solved | <img src="docs/media/screenshots/you-won.png" width="260" alt="Checkmate"><br>Checkmate | <img src="docs/media/screenshots/online-lobby.png" width="260" alt="Online: your games"><br>Online: your games |
 | <img src="docs/media/screenshots/online-open-games.png" width="260" alt="Online: open games"><br>Online: open games | <img src="docs/media/screenshots/online-game.png" width="260" alt="An online game"><br>An online game | <img src="docs/media/screenshots/lichess-link.png" width="260" alt="Linking Lichess"><br>Linking Lichess |
 | <img src="docs/media/screenshots/lichess-tab.png" width="260" alt="Lichess: games and challenges"><br>Lichess: games and challenges | <img src="docs/media/screenshots/lichess-seeking.png" width="260" alt="Finding a Lichess opponent"><br>Finding a Lichess opponent | <img src="docs/media/screenshots/lichess-game.png" width="260" alt="A Lichess game with its clocks"><br>A Lichess game with its clocks |
+| <img src="docs/media/screenshots/report-problem.png" width="260" alt="Report a problem"><br>Report a problem | <img src="docs/media/screenshots/report-typing.png" width="260" alt="Describing the problem"><br>Describing the problem | <img src="docs/media/screenshots/report-sent.png" width="260" alt="Report sent, with its code"><br>Report sent, with its code |
 
 
 [Ethereal]: <https://github.com/AndyGrant/Ethereal>

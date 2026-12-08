@@ -2,8 +2,9 @@
 
 ## v1.2.0 (2026-12-08)
 
-- Lobby: show how many other players are online and looking for a game (#20)
-- Report a problem: send the log, saved games and a description (#19)
+- **Report a problem:** Menu > new game > Report a problem sends the game's log and saved games to the developer, with a description if you type one. You get a short code to mention if you get in touch. Your online login isn't sent. (#19)
+- **Crashes are remembered:** if the game crashes, the error and what led up to it are kept for your next report. (#19)
+- **Who's online:** the online lobby shows how many other players are online, and how many of them are looking for a game. (#20)
 
 ## v1.1.0 (2026-12-07)
 
