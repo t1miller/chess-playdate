@@ -1314,6 +1314,22 @@ SimTest.add("app: Lichess: link, find an opponent, and play with Lichess's clock
     SimTest.expectEq(rows[#rows].text, "Unlink Tester", "unlink")
     SimTest.screenshot("51_lichess_tab")
 
+    -- challenge a friend: the name shows beside the keyboard as it's typed
+    vm.lobby.selected[3] = 2
+    local dialogBefore = vm.lobby.lastChoiceDialog
+    vm.lobby:activate()
+    SimTest.expectEq(vm.lobby.typing, "Your friend's Lichess username", "asks for the username")
+    SimTest.waitFrames(15)
+    playdate.keyboard.text = "magnus_fan"
+    playdate.keyboard.textChangedCallback()
+    SimTest.waitFrames(2)
+    SimTest.screenshot("51b_lichess_challenge_typing")
+    playdate.keyboard.keyboardWillHideCallback(false)
+    playdate.keyboard.hide()
+    SimTest.waitFrames(15)
+    SimTest.expect(vm.lobby.typing == nil, "keyboard gone")
+    SimTest.expect(vm.lobby.lastChoiceDialog == dialogBefore, "cancelled: no time controls asked")
+
     -- find an opponent: rapid 10+0, rated
     vm.lobby.selected[3] = 1
     vm.lobby:activate()
