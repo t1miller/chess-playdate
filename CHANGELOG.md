@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.2.0 (2026-12-08)
+
+- Lobby: show how many other players are online and looking for a game (#20)
+- Report a problem: send the log, saved games and a description (#19)
+
 ## v1.1.0 (2026-12-07)
 
 The first release from GitHub, and the first update since 1.0 on the Catalog and itch.io.
