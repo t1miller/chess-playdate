@@ -296,6 +296,60 @@ describe("my games", () => {
   });
 });
 
+describe("activity: who else is online", () => {
+  it("counts other players seen lately, and those looking for a game", async () => {
+    const alice = await player("alice");
+    const bob = await player("bob");
+    const carol = await player("carol");
+    let r = await call("GET", "/games", alice);
+    expect(r.body.activity).toEqual({ online: 2, looking: 0 });
+
+    // bob is looking; carol's private game doesn't count
+    await call("POST", "/games", bob, { visibility: "open" });
+    await call("POST", "/games", carol, { visibility: "private" });
+    r = await call("GET", "/games", alice);
+    expect(r.body.activity).toEqual({ online: 2, looking: 1 });
+    // bob doesn't count himself
+    r = await call("GET", "/games", bob);
+    expect(r.body.activity).toEqual({ online: 2, looking: 0 });
+
+    // three minutes later only alice has asked anything: bob's open game is
+    // still listed, but he isn't around
+    clock += 3 * 60 * 1000;
+    r = await call("GET", "/games", alice);
+    expect(r.body.activity).toEqual({ online: 0, looking: 0 });
+    expect((await call("GET", "/lobby", alice)).body.games).toHaveLength(1);
+
+    // bob's Playdate asks again
+    await call("GET", "/me", bob);
+    r = await call("GET", "/games", alice);
+    expect(r.body.activity).toEqual({ online: 1, looking: 1 });
+  });
+
+  it("writes last_seen at most once a minute", async () => {
+    const alice = await player("alice");
+    const seen = async () =>
+      (await env.DB.prepare("SELECT last_seen FROM players WHERE name = 'alice'").first<{ last_seen: number }>())
+        ?.last_seen;
+    expect(await seen()).toBe(clock);
+    const created = clock;
+    clock += 30_000;
+    await call("GET", "/me", alice);
+    expect(await seen()).toBe(created);
+    clock += LIMITS.lastSeenEveryMs;
+    await call("GET", "/me", alice);
+    expect(await seen()).toBe(clock);
+  });
+
+  it("leaves out who's looking when the lobby is off", async () => {
+    env.CODES_ONLY = "1";
+    const alice = await player("alice");
+    await player("bob");
+    const r = await call("GET", "/games", alice);
+    expect(r.body.activity).toEqual({ online: 1, looking: null });
+  });
+});
+
 describe("cleanup", () => {
   it("removes old unjoined games and forfeits abandoned ones", async () => {
     const { id, white, black } = await startGame();

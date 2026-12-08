@@ -487,6 +487,26 @@ do
     eq(#env.games.lichess.challenges, 0, "challenge answered")
 end
 
+-- ---------- who else is online (with "my games")
+
+do
+    local env = setup(registered())
+    eq(env.games.activity, nil, "nothing known at first")
+    env.games:refreshInbox()
+    env.transport:answer(200, { games = {}, activity = { online = 3, looking = 1 } })
+    eq(env.games.activity.online, 3, "online count kept")
+    eq(OnlineGames.activityText(env.games.activity), "3 others online, 1 looking", "header text")
+    -- an older server without counts leaves the last ones
+    env.games:refreshInbox()
+    env.transport:answer(200, { games = {} })
+    eq(env.games.activity.online, 3, "kept when the server sends none")
+
+    eq(OnlineGames.activityText(nil), nil, "no text before the server says")
+    eq(OnlineGames.activityText({ online = 0, looking = 0 }), "No one else online", "nobody")
+    eq(OnlineGames.activityText({ online = 1, looking = 0 }), "1 other online", "one")
+    eq(OnlineGames.activityText({ online = 2 }), "2 others online", "lobby off: no looking count")
+end
+
 -- ---------- bug reports: sent as already-encoded JSON, with a long timeout
 
 do

@@ -4,7 +4,7 @@
 //   POST   /players            {name}               -> {id, name, token}
 //   GET    /me                                      -> {id, name}
 //   GET    /lobby                                   -> {games: [LobbyGame]}
-//   GET    /games                                   -> {games: [GameView]}   my games
+//   GET    /games                                   -> {games: [GameView], activity: Activity}   my games
 //   POST   /games              {color, visibility}  -> GameView
 //   POST   /games/join         {code}               -> GameView
 //   GET    /games/:id?since=N                       -> GameView + {moves: [uci after ply N]}
@@ -41,7 +41,21 @@ export const LIMITS = {
   // a player who doesn't move for this long loses
   moveTimeoutMs: 14 * 24 * 3600 * 1000,
   requestsPerMinute: 120,
+  // a player counts as online this long after their Playdate last asked
+  // the server anything (it asks every 3-20 s while online play is open)
+  onlineWindowMs: 2 * 60 * 1000,
+  // last_seen is written at most this often per player
+  lastSeenEveryMs: 60 * 1000,
 };
+
+// how many other players are around, for the lobby's header
+export interface Activity {
+  // other players whose Playdate asked the server something lately
+  online: number;
+  // of those, the ones with an open game waiting for an opponent (null when
+  // the lobby is off: CODES_ONLY)
+  looking: number | null;
+}
 
 const NAME = /^[A-Za-z0-9_]{3,12}$/;
 
@@ -96,11 +110,14 @@ async function authenticate(request: Request, env: Env, now: number): Promise<Pl
   const token = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
   if (token === "") throw new HttpError(401, "unauthorized", "missing token");
   rateLimit(token, now);
-  const player = await env.DB.prepare("SELECT id, name FROM players WHERE token_hash = ?")
+  const row = await env.DB.prepare("SELECT id, name, last_seen FROM players WHERE token_hash = ?")
     .bind(await sha256Hex(token))
-    .first<Player>();
-  if (!player) throw new HttpError(401, "unauthorized", "unknown token");
-  return player;
+    .first<Player & { last_seen: number }>();
+  if (!row) throw new HttpError(401, "unauthorized", "unknown token");
+  if (now - row.last_seen >= LIMITS.lastSeenEveryMs) {
+    await env.DB.prepare("UPDATE players SET last_seen = ? WHERE id = ?").bind(now, row.id).run();
+  }
+  return { id: row.id, name: row.name };
 }
 
 const GAME_SELECT = `
@@ -182,8 +199,8 @@ async function createPlayer(request: Request, env: Env, now: number): Promise<Re
   }
   const id = randomString(ID_LETTERS, 12);
   const token = randomString(ID_LETTERS, 40);
-  await env.DB.prepare("INSERT INTO players (id, token_hash, name, created_at) VALUES (?, ?, ?, ?)")
-    .bind(id, await sha256Hex(token), name, now)
+  await env.DB.prepare("INSERT INTO players (id, token_hash, name, created_at, last_seen) VALUES (?, ?, ?, ?, ?)")
+    .bind(id, await sha256Hex(token), name, now, now)
     .run();
   return json({ id, name, token }, 201);
 }
@@ -222,7 +239,26 @@ async function myGames(env: Env, player: Player, now: number): Promise<Response>
   // games waiting on you first, then the rest, newest first
   const rank = (g: GameView) => (g.yourTurn ? 0 : g.status === "finished" ? 2 : 1);
   games.sort((a, b) => rank(a) - rank(b) || b.updatedAt - a.updatedAt);
-  return json({ games });
+  return json({ games, activity: await activity(env, player, now) });
+}
+
+async function activity(env: Env, player: Player, now: number): Promise<Activity> {
+  const since = now - LIMITS.onlineWindowMs;
+  const online = await env.DB.prepare("SELECT COUNT(*) AS n FROM players WHERE last_seen > ? AND id != ?")
+    .bind(since, player.id)
+    .first<{ n: number }>();
+  let looking: number | null = null;
+  if (!codesOnly(env)) {
+    const row = await env.DB.prepare(
+      `SELECT COUNT(DISTINCT g.creator_id) AS n
+       FROM games g JOIN players p ON p.id = g.creator_id
+       WHERE g.status = 'waiting' AND g.visibility = 'open' AND p.last_seen > ? AND p.id != ?`,
+    )
+      .bind(since, player.id)
+      .first<{ n: number }>();
+    looking = row?.n ?? 0;
+  }
+  return { online: online?.n ?? 0, looking };
 }
 
 async function createGame(request: Request, env: Env, player: Player, now: number): Promise<Response> {

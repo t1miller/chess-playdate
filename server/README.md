@@ -19,6 +19,13 @@ or private (joined with a 4-letter code). Every move is checked on the server.
 A daily job removes games nobody joined after 7 days, and ends games where
 nobody has moved for 14 days (the player to move loses).
 
+Each player's `last_seen` time is written at most once a minute, when their
+Playdate makes a request (`migrations/0005_last_seen.sql`). `GET /games`
+returns `activity: {online, looking}` for the lobby's header:
+- **online:** other players seen in the last 2 minutes.
+- **looking:** how many of them have an open game waiting. It is `null` when
+  `CODES_ONLY` turns the lobby off.
+
 The free plan allows 10 ms of CPU per request, so a move is checked from the
 position stored after the previous one (`fen`, plus the positions since the
 last capture or pawn move for threefold repetition) instead of by replaying
