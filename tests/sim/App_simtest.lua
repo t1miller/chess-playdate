@@ -914,7 +914,7 @@ SimTest.add("app: Report a problem sends the log, saves and description", functi
     local report = vm.report
     SimTest.expect(report:isShowing(), "report screen shown")
     SimTest.waitFrames(2)
-    SimTest.screenshot("70_report")
+    SimTest.screenshot("90_report")
 
     -- type a description
     report:choose()
@@ -923,14 +923,14 @@ SimTest.add("app: Report a problem sends the log, saves and description", functi
     playdate.keyboard.text = "The clock froze after I castled, then the game closed."
     playdate.keyboard.textChangedCallback()
     SimTest.waitFrames(2)
-    SimTest.screenshot("71_report_typing")
+    SimTest.screenshot("91_report_typing")
     playdate.keyboard.keyboardWillHideCallback(true)
     playdate.keyboard.hide()
     SimTest.waitFrames(15)
     SimTest.expect(not report.typing, "keyboard gone")
     SimTest.expectEq(report.description, "The clock froze after I castled, then the game closed.", "description kept")
     SimTest.expectEq(report:rows()[report.selected].label, "Send report", "Send is next")
-    SimTest.screenshot("72_report_described")
+    SimTest.screenshot("92_report_described")
 
     -- offline: the description stays for another try
     report:choose()
@@ -940,7 +940,7 @@ SimTest.add("app: Report a problem sends the log, saves and description", functi
     SimTest.expectEq(report.state, "editing", "back to editing")
     SimTest.expect(report.message ~= nil and report.message:find("Data Disk", 1, true) ~= nil, "says how to copy the files")
     SimTest.expectEq(report:rows()[report.selected].label, "Try again", "Try again")
-    SimTest.screenshot("73_report_offline")
+    SimTest.screenshot("93_report_offline")
 
     -- sent
     report:choose()
@@ -957,7 +957,7 @@ SimTest.add("app: Report a problem sends the log, saves and description", functi
     SimTest.waitFrames(2)
     SimTest.expectEq(report.state, "sent", "sent")
     SimTest.expect(report.message:find("KRQF", 1, true) ~= nil, "shows the code")
-    SimTest.screenshot("74_report_sent")
+    SimTest.screenshot("94_report_sent")
 
     report:choose()
     SimTest.expect(not report:isShowing(), "Done closes it")
