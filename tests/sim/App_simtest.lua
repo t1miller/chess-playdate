@@ -591,6 +591,65 @@ local function onlineGame(fields, more)
     return v
 end
 
+SimTest.add("app: lobby shows typed names and join codes beside the keyboard", function()
+    startAppGame(true)
+    local server = fakeServer()
+    local api = OnlineApi.new(server, { encode = json.encode, decode = json.decode })
+    local store = { read = function() return nil end, write = function() end }
+    local online = OnlineGames.new(api, store, playdate.getCurrentTimeMilliseconds, OnlineConfig)
+    local lobby = LobbyScreen(online, { close = function() end, openGame = function() end })
+    lobby:show()
+    local keyboard = playdate.keyboard
+
+    -- Change only the last letter. The keyboard selection and character
+    -- count stay the same, so a pixel change must come from the preview.
+    local function preview(prefix, shot)
+        lobby:activate()
+        SimTest.waitFrames(15)
+        keyboard.text = prefix .. "i"
+        keyboard.textChangedCallback()
+        SimTest.waitFrames(2)
+        local before = playdate.graphics.getDisplayImage()
+        keyboard.text = prefix .. "z"
+        keyboard.textChangedCallback()
+        SimTest.screenshot(shot)
+        local after = playdate.graphics.getDisplayImage()
+        for y = 0, 239 do
+            for x = 0, keyboard.left() - 1 do
+                if before:sample(x, y) ~= after:sample(x, y) then return end
+            end
+        end
+        error("typed text did not change on screen: " .. shot)
+    end
+
+    local function finish(ok)
+        keyboard.keyboardWillHideCallback(ok)
+        keyboard.hide()
+        SimTest.waitFrames(15)
+        SimTest.expectEq(lobby.entry, nil, "back to the lobby")
+    end
+
+    preview("Ace_", "19_choose_name")
+    finish(true)
+    local signup = server:answer("/players", 201, { id = "p1", name = "Ace_z", token = "tok" })
+    SimTest.expectEq(signup.body.name, "Ace_z", "submitted the visible name")
+    lobby:moveSelection(1)
+    preview("abc", "19_join_code")
+    SimTest.expectEq(keyboard.text, "ABCZ", "code shown in uppercase")
+    finish(false)
+    SimTest.expectEq(#server.pending, 0, "cancel did not join")
+
+    online.lichess.linked = true
+    lobby:switchTab(3)
+    lobby:moveSelection(1)
+    preview(string.rep("W", 29), "19_lichess_username")
+    finish(true)
+    local dialog = assert(lobby.lastChoiceDialog)
+    SimTest.expect(dialog:isShowing(), "time controls opened")
+    dialog:back()
+    lobby:hide()
+end, { simulatorOnly = true })
+
 SimTest.add("app: an online game is played through the lobby", function()
     startAppGame(true)
     -- a game on this Playdate to come back to
@@ -1318,7 +1377,7 @@ SimTest.add("app: Lichess: link, find an opponent, and play with Lichess's clock
     vm.lobby.selected[3] = 2
     local dialogBefore = vm.lobby.lastChoiceDialog
     vm.lobby:activate()
-    SimTest.expectEq(vm.lobby.typing, "Your friend's Lichess username", "asks for the username")
+    SimTest.expectEq(assert(vm.lobby.entry).title, "Lichess username", "asks for the username")
     SimTest.waitFrames(15)
     playdate.keyboard.text = "magnus_fan"
     playdate.keyboard.textChangedCallback()
@@ -1327,7 +1386,7 @@ SimTest.add("app: Lichess: link, find an opponent, and play with Lichess's clock
     playdate.keyboard.keyboardWillHideCallback(false)
     playdate.keyboard.hide()
     SimTest.waitFrames(15)
-    SimTest.expect(vm.lobby.typing == nil, "keyboard gone")
+    SimTest.expect(vm.lobby.entry == nil, "keyboard gone")
     SimTest.expect(vm.lobby.lastChoiceDialog == dialogBefore, "cancelled: no time controls asked")
 
     -- find an opponent: rapid 10+0, rated
