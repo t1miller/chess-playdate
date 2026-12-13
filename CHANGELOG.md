@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.2.1 (2026-12-13)
+
+- Show full names and join codes while typing and fix Lichess dialog controls (#23)
+- Lobby: show what's typed beside the keyboard (#22)
+
 ## v1.2.0 (2026-12-08)
 
 - **Report a problem:** Menu > new game > Report a problem sends the game's log and saved games to the developer, with a description if you type one. You get a short code to mention if you get in touch. Your online login isn't sent. (#19)
