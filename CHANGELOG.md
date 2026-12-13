@@ -2,8 +2,9 @@
 
 ## v1.2.1 (2026-12-13)
 
-- Show full names and join codes while typing and fix Lichess dialog controls (#23)
-- Lobby: show what's typed beside the keyboard (#22)
+- You can see your full name, game code or Lichess opponent’s username beside the keyboard as you type, along with the character limit. (#22, #23)
+- When you challenge a friend on Lichess, you can choose a time control as soon as the keyboard closes. (#23)
+- Bug reports now display underscores and asterisks exactly as you type them. (#23)
 
 ## v1.2.0 (2026-12-08)
 
