@@ -53,6 +53,7 @@ local QR_SIZE <const> = 150
 ---@field message string? shown in the footer
 ---@field busy string? an action in progress ("Joining..."); A does nothing meanwhile
 ---@field showing boolean
+---@field entry {title: string, hint: string, limit: integer}? while the keyboard is visible
 ---@field lastChoiceDialog ChoiceDialog? (tests)
 ---@field titleFont _Font
 ---@field font _Font
@@ -62,7 +63,6 @@ local QR_SIZE <const> = 150
 ---@field drawnPhase integer? the dots' last drawn step
 ---@field qrImage _Image? the Lichess link address as a QR code
 ---@field qrFor string? the address qrImage encodes (or is being made for)
----@field typing string? the keyboard is up: what it's asking for ("Lichess username")
 ---@field inputHandler table
 
 class('LobbyScreen').extends(gfx.sprite)
@@ -391,7 +391,7 @@ function LobbyScreen:startSeek(control, rated)
 end
 
 function LobbyScreen:challengeLichess()
-    self:showKeyboard("Your friend's Lichess username", "", 30, nil, function(username)
+    self:showKeyboard("Lichess username", "Who do you want to play?", "", 30, nil, function(username)
         username = username:gsub("^%s+", ""):gsub("%s+$", "")
         if #username < 2 or not username:match("^[%w_%-]+$") then
             self:setMessage("That isn't a Lichess username")
@@ -487,25 +487,25 @@ function LobbyScreen:unlinkLichess()
     dialog:show()
 end
 
--- the keyboard, with what's typed so far shown beside it (see drawTyping)
----@param prompt string what to type, above the text
+---@param title string
+---@param hint string
 ---@param initial string
 ---@param maxLength integer
 ---@param transform (fun(text: string): string)?
 ---@param onDone fun(text: string)
-function LobbyScreen:showKeyboard(prompt, initial, maxLength, transform, onDone)
-    self.typing = prompt
+function LobbyScreen:showKeyboard(title, hint, initial, maxLength, transform, onDone)
+    self.entry = { title = title, hint = hint, limit = maxLength }
     self:markDirty()
     TextInput.show(initial, maxLength, transform, onDone, function()
         self:markDirty()
     end, function()
-        self.typing = nil
+        self.entry = nil
         self:markDirty()
     end)
 end
 
 function LobbyScreen:askName()
-    self:showKeyboard("Your name (3-12 letters, numbers or _)", self.online:playerName() or "", 12, nil, function(name)
+    self:showKeyboard("Choose your name", "3-12 letters, numbers or _", self.online:playerName() or "", 12, nil, function(name)
         if #name < 3 or not name:match(NAME_PATTERN) then
             self:setMessage("Names are 3-12 letters, numbers or _")
             return
@@ -530,7 +530,7 @@ function LobbyScreen:register(name)
 end
 
 function LobbyScreen:askCode()
-    self:showKeyboard("The game's 4-letter code", "", 4, string.upper, function(code)
+    self:showKeyboard("Join with a code", "Enter the 4-letter code.", "", 4, string.upper, function(code)
         if #code ~= 4 then
             self:setMessage("Codes are 4 letters")
             return
@@ -685,29 +685,41 @@ function LobbyScreen:drawLichessPanel()
     gfx.drawTextInRect(plainText(self.busy or self.message or footer), 10, FOOTER_Y + 3, 380, 18, nil, "...")
 end
 
--- while the keyboard is up: the prompt and what's typed, left of it
-function LobbyScreen:drawTyping()
-    local w = keyboard.left() - 20
-    gfx.setFont(self.font)
-    gfx.drawTextInRect(plainText(self.typing), 10, TABS_Y + 4, w, 44)
-    local boxY, boxH = TABS_Y + 52, self.titleFont:getHeight() + 12
+-- The system keyboard draws only the keys. Keep the whole entry, including
+-- long Lichess names, in the space to its left.
+function LobbyScreen:drawEntry()
+    local entry = assert(self.entry)
+    local w = keyboard.left()
+    ---@cast w integer
     gfx.setColor(gfx.kColorBlack)
-    gfx.setLineWidth(2)
-    gfx.drawRoundRect(10, boxY, w, boxH, 4)
-    gfx.setLineWidth(1)
-    -- the end of the text, if it's wider than the box
-    local text = plainText(keyboard.text or "") .. "|"
-    local textW = self.titleFont:getTextWidth(text)
-    gfx.setClipRect(16, boxY, w - 12, boxH)
+    gfx.fillRect(0, 0, w, HEADER_H)
+    gfx.setImageDrawMode(gfx.kDrawModeFillWhite)
     gfx.setFont(self.titleFont)
-    gfx.drawText(text, 16 + math.min(0, w - 12 - textW), boxY + 6)
-    gfx.clearClipRect()
+    gfx.drawTextAligned(entry.title, w // 2, 6, kTextAlignment.center)
+    gfx.setImageDrawMode(gfx.kDrawModeCopy)
+
+    gfx.setFont(self.smallFont)
+    gfx.drawTextInRect(plainText(entry.hint), 10, 39, w - 20, 34)
+    gfx.setLineWidth(2)
+    gfx.drawRoundRect(10, 76, w - 20, 98, 4)
+    -- Draw literal characters so a wrap cannot split an escaped underscore.
+    self.font:drawText(keyboard.text .. "|", 18, 83, w - 36, 86, -2, gfx.kWrapCharacter)
+    gfx.drawTextAligned(#keyboard.text .. "/" .. entry.limit, w - 10, 180, kTextAlignment.right)
+    gfx.setLineWidth(1)
+    gfx.drawLine(0, FOOTER_Y - 2, w, FOOTER_Y - 2)
+    gfx.drawText("Ⓐ Select   Ⓑ Delete", 10, FOOTER_Y + 3)
 end
 
 function LobbyScreen:draw()
     gfx.pushContext()
         gfx.setColor(gfx.kColorWhite)
         gfx.fillRect(0, 0, 400, 240)
+
+        if self.entry then
+            self:drawEntry()
+            gfx.popContext()
+            return
+        end
 
         -- header
         gfx.setColor(gfx.kColorBlack)
@@ -733,12 +745,6 @@ function LobbyScreen:draw()
             gfx.drawTextInRect(activity, left, 8, nameLeft - 14 - left, self.smallFont:getHeight(), nil, "...")
         end
         gfx.setImageDrawMode(gfx.kDrawModeCopy)
-
-        if self.typing then
-            self:drawTyping()
-            gfx.popContext()
-            return
-        end
 
         -- tabs
         local inbox = #self.online.inbox

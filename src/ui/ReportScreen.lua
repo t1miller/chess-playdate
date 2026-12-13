@@ -197,10 +197,12 @@ function ReportScreen:drawDescription(x, y, w, h)
         return
     end
     text = plainText(text) .. (self.typing and "|" or "")
-    local _, needed = gfx.getTextSizeForMaxWidth(text, textW, nil, font)
+    -- The single-font overload draws escapes like "__" literally.
+    gfx.setFont(font)
+    local _, needed = gfx.getTextSizeForMaxWidth(text, textW)
     gfx.setClipRect(x + BOX_PAD, y + BOX_PAD, textW, textH)
     local top = y + BOX_PAD + math.min(0, textH - needed)
-    gfx.drawTextInRect(text, x + BOX_PAD, top, textW, needed + font:getHeight(), nil, nil, nil, font)
+    gfx.drawTextInRect(text, x + BOX_PAD, top, textW, needed + font:getHeight())
     gfx.clearClipRect()
 end
 
