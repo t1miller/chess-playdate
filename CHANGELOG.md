@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.2.1 (2026-12-13)
+
+- You can see your full name, game code or Lichess opponent’s username beside the keyboard as you type, along with the character limit. (#22, #23)
+- When you challenge a friend on Lichess, you can choose a time control as soon as the keyboard closes. (#23)
+- Bug reports now display underscores and asterisks exactly as you type them. (#23)
+
 ## v1.2.0 (2026-12-08)
 
 - **Report a problem:** Menu > new game > Report a problem sends the game's log and saved games to the developer, with a description if you type one. You get a short code to mention if you get in touch. Your online login isn't sent. (#19)
